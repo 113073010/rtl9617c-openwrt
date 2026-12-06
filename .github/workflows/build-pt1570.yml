@@ -56,6 +56,10 @@ jobs:
           done
           cd ../..
           echo "submodule init done"
+          # HARD REMOVE fttr packages: their Kconfig has a recursive dependency that breaks defconfig
+          rm -rf feeds/rtl9617c/openwrt-fttr feeds/rtl9617c/luci-app-fttr || true
+          echo "=== removed fttr ==="
+          ls feeds/rtl9617c/ | tr '\n' ' '; echo
           # re-install so packages inside submodules get picked up
           ./scripts/feeds install -a
           echo "=== verify fxs package present ==="
