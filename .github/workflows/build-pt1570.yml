@@ -48,6 +48,17 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          # init git submodules under feeds (fxs, pe, qos, pon-control, etc.)
+          echo "=== initializing feed submodules ==="
+          find feeds -name .gitmodules -printf '%h\n' 2>/dev/null | sort -u | while read d; do
+            echo "submodule init in: $d"
+            ( cd "$d" && git submodule update --init --recursive ) || true
+          done
+          # re-install so packages inside submodules get picked up
+          ./scripts/feeds install -a
+          echo "=== verify fxs package present ==="
+          ls -la feeds/rtl9617c/rtl9617c-fxs 2>/dev/null || echo "fxs dir missing"
+          test -f feeds/rtl9617c/rtl9617c-fxs/kmod/rtl9617c-fxs.c && echo "FXS_SOURCE_OK" || echo "FXS_SOURCE_MISSING"
 
       - name: Configure for PT1570-H10-CU
         run: |
