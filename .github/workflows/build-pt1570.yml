@@ -47,29 +47,25 @@ jobs:
       - name: Update feeds
         run: |
           ./scripts/feeds update -a
-          echo "=== init ONLY needed submodules manually (avoid fttr recursive dep) ==="
-          cd feeds/rtl9617c
-          for sub in rtl9617c-fxs rtl9617c-pon-control rtl9617c-pe-offload rtl9617c-wfo luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos luci-app-rtl9617c-qos-v2; do
-            [ -d "$sub/.git" ] || git submodule update --init --recursive "$sub" 2>/dev/null || true
-          done
-          rm -rf openwrt-fttr luci-app-fttr 2>/dev/null || true
-          cd ../..
-          echo "=== symlink packages nested inside submodule repos up to feed root ==="
-          for sub in rtl9617c-fxs rtl9617c-pon-control rtl9617c-pe-offload rtl9617c-wfo luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos luci-app-rtl9617c-qos-v2; do
-            d="feeds/rtl9617c/$sub"
-            [ -d "$d" ] || continue
-            for pkg in "$d"/*/; do
-              [ -f "$pkg/Makefile" ] || continue
-              pn=$(basename "$pkg")
-              [ -e "feeds/rtl9617c/$pn" ] || ln -sf "$sub/$pn" "feeds/rtl9617c/$pn"
-            done
-          done
-          echo "=== feed root contents ==="
-          ls -la feeds/rtl9617c/ | grep -E 'fxs|pon|pe-|qos|wfo' || true
-          echo "=== feeds install rtl9617c (final) ==="
           ./scripts/feeds install -a -p rtl9617c
-          echo "=== verify fxs registered in package/feeds ==="
-          ls -la package/feeds/rtl9617c/ 2>/dev/null | grep -i fxs || echo "fxs NOT in package/feeds"
+          echo "=== init fxs submodule in cloned feed ==="
+          cd feeds/rtl9617c
+          git submodule update --init rtl9617c-fxs 2>/dev/null || true
+          cd ../..
+          echo "=== copy fxs package dirs into package/ (immune to feeds re-clone) ==="
+          SRC=feeds/rtl9617c/rtl9617c-fxs
+          ls -la "$SRC" 2>/dev/null || echo "SRC missing"
+          if [ -d "$SRC/rtl9617c-fxs" ]; then
+            mkdir -p package/rtl9617c-fxs-local
+            cp -a "$SRC/rtl9617c-fxs" package/rtl9617c-fxs-local/ || true
+            [ -d "$SRC/luci-app-rtl9617c-fxs" ] && cp -a "$SRC/luci-app-rtl9617c-fxs" package/rtl9617c-fxs-local/ || true
+            echo "=== copied ==="
+            ls -R package/rtl9617c-fxs-local/ | head -20
+            echo "=== verify fxs Makefile ==="
+            test -f package/rtl9617c-fxs-local/rtl9617c-fxs/Makefile && echo PKG_MK_OK || echo PKG_MK_MISSING
+          else
+            echo "ERROR: $SRC/rtl9617c-fxs not found"; exit 1
+          fi
 
 
       - name: Configure for PT1570-H10-CU
