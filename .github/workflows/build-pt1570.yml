@@ -78,17 +78,21 @@ jobs:
           # 关闭签名校验，避免镜像因无密钥失败
           echo "CONFIG_ENABLE_SIGNATURE_CHECK=n" >> .config
           # explicit FXS packages
+          echo "CONFIG_PACKAGE_kmod-sound-core=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-sound-soc-core=y" >> .config
           echo "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" >> .config
           echo "CONFIG_PACKAGE_rtl9617c-fxs-tools=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-rtl9617c-fxs=y" >> .config
           make defconfig
           # re-assert fxs after defconfig (in case defconfig dropped them)
+          ./scripts/config --enable PACKAGE_kmod-sound-core 2>/dev/null || true
           ./scripts/config --enable PACKAGE_kmod-rtl9617c-fxs 2>/dev/null || true
           ./scripts/config --enable PACKAGE_rtl9617c-fxs-tools 2>/dev/null || true
           ./scripts/config --enable PACKAGE_luci-app-rtl9617c-fxs 2>/dev/null || true
           make defconfig
           echo "=== fxs in final config ==="
-          grep -i fxs .config || echo "NO_FXS_IN_CONFIG"
+          grep -E "CONFIG_PACKAGE_(kmod-rtl9617c-fxs|rtl9617c-fxs-tools|luci-app-rtl9617c-fxs)=y" .config || echo "NO_FXS_PACKAGE_SELECTED"
+          grep "CONFIG_PACKAGE_kmod-rtl9617c-fxs" .config
           echo "===== target/device check ====="
           grep -E "CONFIG_TARGET_rtl9617c|DEVICE_youhua_pt1570" .config || true
 
