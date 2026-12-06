@@ -47,25 +47,28 @@ jobs:
       - name: Update feeds
         run: |
           ./scripts/feeds update -a
+          echo "=== strip fttr BEFORE install ==="
+          cd feeds/rtl9617c
+          git config -f .gitmodules --remove-section submodule.openwrt-fttr 2>/dev/null || true
+          git config -f .gitmodules --remove-section submodule.luci-app-fttr 2>/dev/null || true
+          cd ../..
           ./scripts/feeds install -a -p rtl9617c
-          echo "=== init fxs submodule in cloned feed ==="
+          echo "=== AFTER install: strip fttr from feed dir AND package/feeds ==="
+          rm -rf feeds/rtl9617c/openwrt-fttr feeds/rtl9617c/luci-app-fttr 2>/dev/null || true
+          rm -rf package/feeds/rtl9617c/openwrt-fttr package/feeds/rtl9617c/luci-app-fttr 2>/dev/null || true
           cd feeds/rtl9617c
           git submodule update --init rtl9617c-fxs 2>/dev/null || true
           cd ../..
-          echo "=== copy fxs package dirs into package/ (immune to feeds re-clone) ==="
+          echo "=== copy fxs pkg into package/ ==="
           SRC=feeds/rtl9617c/rtl9617c-fxs
-          ls -la "$SRC" 2>/dev/null || echo "SRC missing"
-          if [ -d "$SRC/rtl9617c-fxs" ]; then
-            mkdir -p package/rtl9617c-fxs-local
-            cp -a "$SRC/rtl9617c-fxs" package/rtl9617c-fxs-local/ || true
-            [ -d "$SRC/luci-app-rtl9617c-fxs" ] && cp -a "$SRC/luci-app-rtl9617c-fxs" package/rtl9617c-fxs-local/ || true
-            echo "=== copied ==="
-            ls -R package/rtl9617c-fxs-local/ | head -20
-            echo "=== verify fxs Makefile ==="
-            test -f package/rtl9617c-fxs-local/rtl9617c-fxs/Makefile && echo PKG_MK_OK || echo PKG_MK_MISSING
-          else
-            echo "ERROR: $SRC/rtl9617c-fxs not found"; exit 1
-          fi
+          mkdir -p package/rtl9617c-fxs-local
+          cp -a "$SRC/rtl9617c-fxs" package/rtl9617c-fxs-local/ 2>/dev/null || { echo "ERROR cp fxs"; exit 1; }
+          cp -a "$SRC/luci-app-rtl9617c-fxs" package/rtl9617c-fxs-local/ 2>/dev/null || true
+          test -f package/rtl9617c-fxs-local/rtl9617c-fxs/Makefile && echo PKG_MK_OK || { echo "PKG_MK_MISSING"; exit 1; }
+          echo "=== purge kconfig cache ==="
+          rm -f tmp/.config-package.in tmp/.config-target.in 2>/dev/null || true
+          echo "=== fttr gone? ==="
+          ls feeds/rtl9617c/ | grep -i fttr && echo "FTTR_STILL_THERE" || echo "fttr_removed_ok"
 
 
       - name: Configure for PT1570-H10-CU
