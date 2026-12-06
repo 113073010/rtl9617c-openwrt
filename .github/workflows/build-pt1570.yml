@@ -67,12 +67,7 @@ jobs:
           cd feeds/rtl9617c
           git submodule update --init rtl9617c-fxs 2>/dev/null || true
           cd ../..
-          echo "=== copy fxs pkg into package/ ==="
-          SRC=feeds/rtl9617c/rtl9617c-fxs
-          mkdir -p package/rtl9617c-fxs-local
-          cp -a "$SRC/rtl9617c-fxs" package/rtl9617c-fxs-local/ 2>/dev/null || { echo "ERROR cp fxs"; exit 1; }
-          cp -a "$SRC/luci-app-rtl9617c-fxs" package/rtl9617c-fxs-local/ 2>/dev/null || true
-          test -f package/rtl9617c-fxs-local/rtl9617c-fxs/Makefile && echo PKG_MK_OK || { echo "PKG_MK_MISSING"; exit 1; }
+          echo "=== (skip manual copy: rely on feeds install of rtl9617c-fxs) ==="
           echo "=== purge kconfig cache ==="
           rm -f tmp/.config-package.in tmp/.config-target.in 2>/dev/null || true
           echo "=== fttr gone? ==="
