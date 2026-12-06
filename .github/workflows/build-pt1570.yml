@@ -49,11 +49,13 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           # init git submodules under feeds (fxs, pe, qos, pon-control, etc.)
-          echo "=== initializing feed submodules ==="
-          find feeds -name .gitmodules -printf '%h\n' 2>/dev/null | sort -u | while read d; do
-            echo "submodule init in: $d"
-            ( cd "$d" && git submodule update --init --recursive ) || true
+          echo "=== initializing feed submodules (except fttr: recursive dep breaks defconfig) ==="
+          cd feeds/rtl9617c
+          for sub in rtl9617c-fxs rtl9617c-pon-control rtl9617c-pe-offload rtl9617c-wfo luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos luci-app-rtl9617c-qos-v2; do
+            [ -d "$sub/.git" ] || git submodule update --init --recursive "$sub" 2>/dev/null || true
           done
+          cd ../..
+          echo "submodule init done"
           # re-install so packages inside submodules get picked up
           ./scripts/feeds install -a
           echo "=== verify fxs package present ==="
