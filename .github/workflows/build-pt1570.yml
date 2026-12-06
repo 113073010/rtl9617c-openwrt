@@ -72,6 +72,30 @@ jobs:
           ls -la package/feeds/rtl9617c/ 2>/dev/null | grep -i fxs || echo "fxs NOT in package/feeds"
 
 
+      - name: Configure for PT1570-H10-CU
+        run: |
+          echo "CONFIG_TARGET_rtl9617c=y" > .config
+          echo "CONFIG_TARGET_rtl9617c_generic=y" >> .config
+          echo "CONFIG_TARGET_rtl9617c_generic_DEVICE_youhua_pt1570_h10_cu_2p5g=y" >> .config
+          echo "CONFIG_TARGET_MULTI_PROFILE=n" >> .config
+          echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=n" >> .config
+          echo "CONFIG_TARGET_ALL_PROFILES=n" >> .config
+          echo "CONFIG_PACKAGE_luci=y" >> .config
+          echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
+          echo "CONFIG_ALLOW_DEV_CACERT=y" >> .config
+          echo "CONFIG_ENABLE_SIGNATURE_CHECK=n" >> .config
+          echo "CONFIG_PACKAGE_kmod-sound-core=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" >> .config
+          echo "CONFIG_PACKAGE_rtl9617c-fxs-tools=y" >> .config
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-fxs=y" >> .config
+          make defconfig
+          echo "=== fxs check ==="
+          grep -E "CONFIG_PACKAGE_(kmod-rtl9617c-fxs|rtl9617c-fxs-tools|luci-app-rtl9617c-fxs)=" .config || echo "NO_FXS_IN_CONFIG"
+          if ! grep -q "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" .config; then
+            echo "ERROR: kmod-rtl9617c-fxs not selected"; exit 1
+          fi
+          echo "FXS_CONFIG_OK"
+
       - name: Download all sources
         run: |
           make download -j8 || make download -j1 V=s
