@@ -91,6 +91,7 @@
 		};
 		phone {
 			label = "LED_FXS";
+			linux,default-trigger = "fxs0";
 			gpios = <&gpio_bank0 12 GPIO_ACTIVE_HIGH>;
 		};
 		lan2 {
@@ -398,4 +399,8 @@
 		reg = <1>;
 		#trigger-source-cells = <0>;
 	};
+};
+
+&fxs {
+	status = "okay";
 };
