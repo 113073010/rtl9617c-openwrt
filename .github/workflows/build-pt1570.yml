@@ -86,6 +86,7 @@ jobs:
           echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
           echo "CONFIG_ALLOW_DEV_CACERT=y" >> .config
           echo "CONFIG_ENABLE_SIGNATURE_CHECK=n" >> .config
+          echo "CONFIG_AUDIO_SUPPORT=y" >> .config
           echo "CONFIG_PACKAGE_kmod-input-core=y" >> .config
           echo "CONFIG_PACKAGE_kmod-sound-core=y" >> .config
           echo "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" >> .config
