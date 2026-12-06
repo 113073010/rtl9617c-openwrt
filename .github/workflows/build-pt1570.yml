@@ -56,6 +56,22 @@ jobs:
           done
           cd ../..
           echo "submodule init done"
+          # submodule repos contain packages in a nested dir; feeds only scans one level.
+          # symlink nested packages up to feeds/rtl9617c so they are discovered
+          for sub in rtl9617c-fxs rtl9617c-pon-control rtl9617c-pe-offload rtl9617c-wfo luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos luci-app-rtl9617c-qos-v2; do
+            if [ -d "feeds/rtl9617c/$sub" ]; then
+              for pkg in feeds/rtl9617c/$sub/*/; do
+                [ -f "$pkg/Makefile" ] || continue
+                pn=$(basename "$pkg")
+                if [ ! -e "feeds/rtl9617c/$pn" ]; then
+                  ln -sf "$sub/$pn" "feeds/rtl9617c/$pn"
+                  echo "linked package: $pn"
+                fi
+              done
+            fi
+          done
+          echo "=== feeds/rtl9617c top packages ==="
+          ls feeds/rtl9617c/ | tr '\n' ' '; echo
           # HARD REMOVE fttr packages: their Kconfig has a recursive dependency that breaks defconfig
           rm -rf feeds/rtl9617c/openwrt-fttr feeds/rtl9617c/luci-app-fttr || true
           # also strip fttr entries from .gitmodules so feeds install won't reference them
