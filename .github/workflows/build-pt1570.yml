@@ -86,16 +86,14 @@ jobs:
           echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
           echo "CONFIG_ALLOW_DEV_CACERT=y" >> .config
           echo "CONFIG_ENABLE_SIGNATURE_CHECK=n" >> .config
-          echo "CONFIG_SOUND=y" >> .config
-          echo "CONFIG_SND=y" >> .config
-          echo "CONFIG_SND_SOC=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-input-core=y" >> .config
           echo "CONFIG_PACKAGE_kmod-sound-core=y" >> .config
           echo "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" >> .config
           echo "CONFIG_PACKAGE_rtl9617c-fxs-tools=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-rtl9617c-fxs=y" >> .config
           make defconfig
           echo "=== DUMP: all fxs/sound/rtl9617c lines in .config ==="
-          grep -iE "fxs|sound|rtl9617c" .config | head -40 || echo "none"
+          grep -iE "fxs|sound|SND|input-core|audio" .config | head -40 || echo "none"
           echo "=== DUMP: package/feeds/rtl9617c contents ==="
           ls -la package/feeds/rtl9617c/ 2>/dev/null | head -20 || echo "no package/feeds/rtl9617c"
           echo "=== DUMP: package/rtl9617c-fxs-local ==="
