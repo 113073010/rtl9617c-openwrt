@@ -58,6 +58,12 @@ jobs:
           echo "submodule init done"
           # HARD REMOVE fttr packages: their Kconfig has a recursive dependency that breaks defconfig
           rm -rf feeds/rtl9617c/openwrt-fttr feeds/rtl9617c/luci-app-fttr || true
+          # also strip fttr entries from .gitmodules so feeds install won't reference them
+          cd feeds/rtl9617c
+          git config -f .gitmodules --remove-section submodule.openwrt-fttr 2>/dev/null || true
+          git config -f .gitmodules --remove-section submodule.luci-app-fttr 2>/dev/null || true
+          git rm --cached openwrt-fttr luci-app-fttr 2>/dev/null || true
+          cd ../..
           echo "=== removed fttr ==="
           ls feeds/rtl9617c/ | tr '\n' ' '; echo
           # re-install so packages inside submodules get picked up
