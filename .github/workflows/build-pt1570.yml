@@ -47,82 +47,45 @@ jobs:
       - name: Update feeds
         run: |
           ./scripts/feeds update -a
-          ./scripts/feeds install -a
-          # init git submodules under feeds (fxs, pe, qos, pon-control, etc.)
-          echo "=== initializing feed submodules (except fttr: recursive dep breaks defconfig) ==="
+          ./scripts/feeds install -a -p rtl9617c
+          echo "=== init submodules in rtl9617c feed (needed: packages live inside submodules) ==="
           cd feeds/rtl9617c
-          for sub in rtl9617c-fxs rtl9617c-pon-control rtl9617c-pe-offload rtl9617c-wfo luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos luci-app-rtl9617c-qos-v2; do
-            [ -d "$sub/.git" ] || git submodule update --init --recursive "$sub" 2>/dev/null || true
-          done
-          cd ../..
-          echo "submodule init done"
-          # submodule repos contain packages in a nested dir; feeds only scans one level.
-          # symlink nested packages up to feeds/rtl9617c so they are discovered
-          for sub in rtl9617c-fxs rtl9617c-pon-control rtl9617c-pe-offload rtl9617c-wfo luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos luci-app-rtl9617c-qos-v2; do
-            if [ -d "feeds/rtl9617c/$sub" ]; then
-              for pkg in feeds/rtl9617c/$sub/*/; do
-                [ -f "$pkg/Makefile" ] || continue
-                pn=$(basename "$pkg")
-                if [ ! -e "feeds/rtl9617c/$pn" ]; then
-                  ln -sf "$sub/$pn" "feeds/rtl9617c/$pn"
-                  echo "linked package: $pn"
-                fi
-              done
-            fi
-          done
-          echo "=== feeds/rtl9617c top packages ==="
-          ls feeds/rtl9617c/ | tr '\n' ' '; echo
-          # HARD REMOVE fttr packages: their Kconfig has a recursive dependency that breaks defconfig
-          rm -rf feeds/rtl9617c/openwrt-fttr feeds/rtl9617c/luci-app-fttr || true
-          # also strip fttr entries from .gitmodules so feeds install won't reference them
-          cd feeds/rtl9617c
+          git submodule update --init --recursive 2>/dev/null || true
+          # drop fttr submodules: their Kconfig has recursive dep that breaks defconfig (not needed for PT1570)
           git config -f .gitmodules --remove-section submodule.openwrt-fttr 2>/dev/null || true
           git config -f .gitmodules --remove-section submodule.luci-app-fttr 2>/dev/null || true
-          git rm --cached openwrt-fttr luci-app-fttr 2>/dev/null || true
+          rm -rf openwrt-fttr luci-app-fttr || true
           cd ../..
-          echo "=== removed fttr ==="
+          echo "=== rtl9617c feed packages ==="
           ls feeds/rtl9617c/ | tr '\n' ' '; echo
-          # re-install so packages inside submodules get picked up
-          ./scripts/feeds install -a
-          echo "=== verify fxs package present ==="
-          ls -la feeds/rtl9617c/rtl9617c-fxs 2>/dev/null || echo "fxs dir missing"
-          test -f feeds/rtl9617c/rtl9617c-fxs/kmod/rtl9617c-fxs.c && echo "FXS_SOURCE_OK" || echo "FXS_SOURCE_MISSING"
+          echo "=== re-install rtl9617c feed so submodule packages register ==="
+          ./scripts/feeds install -a -p rtl9617c
 
       - name: Configure for PT1570-H10-CU
         run: |
-          # 目标平台
           echo "CONFIG_TARGET_rtl9617c=y" > .config
           echo "CONFIG_TARGET_rtl9617c_generic=y" >> .config
           echo "CONFIG_TARGET_rtl9617c_generic_DEVICE_youhua_pt1570_h10_cu_2p5g=y" >> .config
-          # 基础
           echo "CONFIG_TARGET_MULTI_PROFILE=n" >> .config
           echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=n" >> .config
           echo "CONFIG_TARGET_ALL_PROFILES=n" >> .config
-          # 中文 LuCI + 常用
           echo "CONFIG_PACKAGE_luci=y" >> .config
           echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
-          # 允许未签名/私有 feed 包
           echo "CONFIG_ALLOW_DEV_CACERT=y" >> .config
-          # 关闭签名校验，避免镜像因无密钥失败
           echo "CONFIG_ENABLE_SIGNATURE_CHECK=n" >> .config
-          # explicit FXS packages
+          # select fxs packages + their deps explicitly
           echo "CONFIG_PACKAGE_kmod-sound-core=y" >> .config
-          echo "CONFIG_PACKAGE_kmod-sound-soc-core=y" >> .config
           echo "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" >> .config
           echo "CONFIG_PACKAGE_rtl9617c-fxs-tools=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-rtl9617c-fxs=y" >> .config
           make defconfig
-          # re-assert fxs after defconfig (in case defconfig dropped them)
-          ./scripts/config --enable PACKAGE_kmod-sound-core 2>/dev/null || true
-          ./scripts/config --enable PACKAGE_kmod-rtl9617c-fxs 2>/dev/null || true
-          ./scripts/config --enable PACKAGE_rtl9617c-fxs-tools 2>/dev/null || true
-          ./scripts/config --enable PACKAGE_luci-app-rtl9617c-fxs 2>/dev/null || true
-          make defconfig
-          echo "=== fxs in final config ==="
-          grep -E "CONFIG_PACKAGE_(kmod-rtl9617c-fxs|rtl9617c-fxs-tools|luci-app-rtl9617c-fxs)=y" .config || echo "NO_FXS_PACKAGE_SELECTED"
-          grep "CONFIG_PACKAGE_kmod-rtl9617c-fxs" .config
-          echo "===== target/device check ====="
-          grep -E "CONFIG_TARGET_rtl9617c|DEVICE_youhua_pt1570" .config || true
+          echo "=== fxs check ==="
+          grep -E "CONFIG_PACKAGE_(kmod-rtl9617c-fxs|rtl9617c-fxs-tools|luci-app-rtl9617c-fxs)=" .config || echo "NO_FXS_IN_CONFIG"
+          if ! grep -q "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" .config; then
+            echo "ERROR: kmod-rtl9617c-fxs not selected"; exit 1
+          fi
+          echo "FXS_CONFIG_OK"
+
 
       - name: Download all sources
         run: |
