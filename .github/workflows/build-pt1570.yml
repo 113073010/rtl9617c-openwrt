@@ -88,12 +88,20 @@ jobs:
           echo "CONFIG_PACKAGE_rtl9617c-fxs-tools=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-rtl9617c-fxs=y" >> .config
           make defconfig
-          echo "=== fxs check ==="
-          grep -E "CONFIG_PACKAGE_(kmod-rtl9617c-fxs|rtl9617c-fxs-tools|luci-app-rtl9617c-fxs)=" .config || echo "NO_FXS_IN_CONFIG"
-          if ! grep -q "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" .config; then
-            echo "ERROR: kmod-rtl9617c-fxs not selected"; exit 1
+          echo "=== DUMP: all fxs/sound/rtl9617c lines in .config ==="
+          grep -iE "fxs|sound|rtl9617c" .config | head -40 || echo "none"
+          echo "=== DUMP: package/feeds/rtl9617c contents ==="
+          ls -la package/feeds/rtl9617c/ 2>/dev/null | head -20 || echo "no package/feeds/rtl9617c"
+          echo "=== DUMP: package/rtl9617c-fxs-local ==="
+          ls -R package/rtl9617c-fxs-local/ 2>/dev/null | head -20 || echo "none"
+          echo "=== HARD CHECK (kmod) ==="
+          if grep -q "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" .config; then
+            echo "FXS_CONFIG_OK"
+          else
+            echo "FXS_KMOD_NOT_SELECTED (checking alt names below)"
+            grep -E "CONFIG_PACKAGE_.*fxs" .config || echo "no PACKAGE.*fxs symbol at all"
+            exit 1
           fi
-          echo "FXS_CONFIG_OK"
 
       - name: Download all sources
         run: |
