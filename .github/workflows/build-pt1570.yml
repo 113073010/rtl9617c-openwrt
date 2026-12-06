@@ -53,8 +53,16 @@ jobs:
           git config -f .gitmodules --remove-section submodule.luci-app-fttr 2>/dev/null || true
           cd ../..
           ./scripts/feeds install -a -p rtl9617c
-          echo "=== AFTER install: strip fttr from feed dir AND package/feeds ==="
+          echo "=== AFTER install: FULLY strip fttr (feeds + package/feeds symlinks) ==="
           rm -rf feeds/rtl9617c/openwrt-fttr feeds/rtl9617c/luci-app-fttr 2>/dev/null || true
+          # remove any package/feeds symlink that points into openwrt-fttr
+          for lnk in package/feeds/rtl9617c/*; do
+            [ -L "$lnk" ] || continue
+            tgt=$(readlink "$lnk" 2>/dev/null || true)
+            case "$tgt" in
+              *openwrt-fttr*) rm -f "$lnk"; echo "removed fttr link: $lnk";;
+            esac
+          done
           rm -rf package/feeds/rtl9617c/openwrt-fttr package/feeds/rtl9617c/luci-app-fttr 2>/dev/null || true
           cd feeds/rtl9617c
           git submodule update --init rtl9617c-fxs 2>/dev/null || true
