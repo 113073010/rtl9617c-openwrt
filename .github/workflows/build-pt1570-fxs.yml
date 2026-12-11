@@ -123,9 +123,15 @@ jobs:
           echo "CONFIG_PACKAGE_luci-app-rtl9617c-fxs=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-fxs-zh-cn=y" >> .config
           # --- Full vendor LuCI suite (matches stock firmware feature set) ---
-          # luci-app-rtl9617c-pon provides: ONU menu, System->CPU Frequency, PON status
           echo "CONFIG_PACKAGE_luci-app-rtl9617c-pon=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn=y" >> .config
+          # PE coprocessor dashboard (needs rtl9617c-pe-offload, see MIPS clang patch below)
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-pe=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn=y" >> .config
+          echo "CONFIG_PACKAGE_rtl9617c-pe-offload=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-rtl9617c-pe=y" >> .config
+          # Status -> Overview: SoC temperature row (optional enhancement)
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-status-temp=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn=y" >> .config
           echo "CONFIG_PACKAGE_rtl9617c-pon-control=y" >> .config
@@ -149,21 +155,14 @@ jobs:
           echo "CONFIG_PACKAGE_ubi-utils=y" >> .config
           echo "CONFIG_PACKAGE_mtd=y" >> .config
           echo "CONFIG_PACKAGE_conntrack=y" >> .config
-          # Disable rtl9617c-pe-offload: it contains MIPS-only asm and fails on
-          # aarch64 with "Code generation for MIPS-I is not implemented".
-          echo "# CONFIG_PACKAGE_rtl9617c-pe-offload is not set" >> .config
-
           make defconfig
 
-          # defconfig may re-enable pe-offload through dependencies; force it off again.
-          sed -i '/CONFIG_PACKAGE_rtl9617c-pe-offload/d' .config
-          echo "# CONFIG_PACKAGE_rtl9617c-pe-offload is not set" >> .config
-          make defconfig
-          echo "--- verify pe-offload stays disabled ---"
-          if grep -q "^CONFIG_PACKAGE_rtl9617c-pe-offload=y" .config; then
-            echo "FATAL: rtl9617c-pe-offload still enabled (MIPS asm will break aarch64 build)"; exit 1
-          fi
-          echo "PE_OFFLOAD_DISABLED_OK"
+          echo "--- verify pe-offload / wfo-firmware selected ---"
+          for p in rtl9617c-pe-offload kmod-rtl9617c-pe rtl9617c-wfo-firmware; do
+            if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then echo "OK   ${p}"; else echo "MISS ${p}"; fi
+          done
+          grep -q "^CONFIG_PACKAGE_rtl9617c-pe-offload=y" .config || { echo "FATAL: rtl9617c-pe-offload not selected"; exit 1; }
+          echo "PE_OFFLOAD_SELECTED_OK"
 
           echo "=============== HARD CHECKS ==============="
           grep -iE "fxS|fxs|h248|audio-support|sound-core" .config || echo "NO_FXS_SYMBOLS"
@@ -183,6 +182,39 @@ jobs:
           grep -q "^CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" .config || { echo "FATAL: kmod-rtl9617c-fxs not selected"; exit 1; }
           grep -q "^CONFIG_PACKAGE_rtl9617c-fxs-h248=y" .config || { echo "FATAL: rtl9617c-fxs-h248 not selected"; exit 1; }
           echo "ALL_CORE_PACKAGES_OK"
+
+      - name: Patch MIPS bare-metal firmware to use host clang
+        run: |
+          set -e
+          # rtl9617c-pe-offload / rtl9617c-wfo-firmware build bare-metal MIPS
+          # firmware with clang/ld.lld. Their firmware/Makefile uses
+          #   CLANG ?= $(shell command -v clang ...)
+          # and "?=" loses to the CLANG exported by the OpenWrt build, so the
+          # aarch64 cross clang ends up compiling MIPS and dies with:
+          #   fatal error: error in backend: Code generation for MIPS-I is not implemented
+          # Rewriting "?=" to ":=" makes the in-file assignment win, forcing the
+          # host clang (which does support MIPS) to be used instead.
+
+          echo "=============== host clang MIPS capability ==============="
+          clang --version | head -2
+          printf "int main(void){return 0;}\n" > /tmp/t.c
+          clang --target=mipsel-none-elf -march=mips32 -c /tmp/t.c -o /tmp/t.o
+          echo "HOST_CLANG_MIPS_OK"
+
+          echo "=============== patch firmware/Makefile (?= -> :=) ==============="
+          found=0
+          for mk in $(find package/feeds/rtl9617c -path "*/firmware/Makefile" 2>/dev/null); do
+            found=$((found + 1))
+            echo "--- $mk ---"
+            sed -i -E "s/^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*\?=/\1 :=/" "$mk"
+            grep -E "^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*:=" "$mk"
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "FATAL: no firmware/Makefile found under package/feeds/rtl9617c"
+            find package/feeds/rtl9617c -maxdepth 3 -name Makefile | head -20
+            exit 1
+          fi
+          echo "MIPS_CLANG_PATCH_DONE ($found files)"
 
       - name: Download all sources
         run: |
