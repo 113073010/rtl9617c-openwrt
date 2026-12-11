@@ -203,15 +203,15 @@ jobs:
 
           echo "=============== patch firmware/Makefile (?= -> :=) ==============="
           found=0
-          for mk in $(find package/feeds/rtl9617c -path "*/firmware/Makefile" 2>/dev/null); do
+          for mk in $(find -L package/feeds/rtl9617c -path "*/firmware/Makefile" 2>/dev/null); do
             found=$((found + 1))
             echo "--- $mk ---"
             sed -i -E "s/^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*\?=/\1 :=/" "$mk"
             grep -E "^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*:=" "$mk"
           done
           if [ "$found" -eq 0 ]; then
-            echo "FATAL: no firmware/Makefile found under package/feeds/rtl9617c"
-            find package/feeds/rtl9617c -maxdepth 3 -name Makefile | head -20
+            echo "FATAL: no firmware/Makefile found (feeds may not be installed yet)"
+            find -L package/feeds/rtl9617c -maxdepth 3 -name Makefile 2>/dev/null | head -20
             exit 1
           fi
           echo "MIPS_CLANG_PATCH_DONE ($found files)"
