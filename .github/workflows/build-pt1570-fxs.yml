@@ -44,6 +44,42 @@ jobs:
           rustup target add aarch64-unknown-linux-musl
           rustc --version
 
+      - name: Install LLVM 17 (MIPS backend required for bare-metal PE firmware)
+        run: |
+          # Ubuntu 22.04 ships clang 14, whose MIPS backend lacks MIPS-I
+          # code generation ("Code generation for MIPS-I is not implemented").
+          # Install LLVM 17 from the official apt.llvm.org repository instead.
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          . /etc/os-release
+          echo "deb http://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-17 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm17.list
+          sudo apt-get update -y
+          sudo apt-get install -y clang-17 lld-17 llvm-17
+          echo "=============== verify clang-17 ==============="
+          clang-17 --version
+          ld.lld-17 --version
+          llvm-objcopy-17 --version | head -2
+          echo "=============== MIPS-I codegen smoke test ==============="
+          # A trivial compile can succeed without a working backend, so use a
+          # real code path that exercises instruction selection.
+          cat > /tmp/mips_test.c <<'EOF'
+          volatile int x;
+          void f(void) { x = x * 3 + 1; }
+          EOF
+          clang-17 --target=mipsel-unknown-none-elf -march=mips1 -mabi=32 \
+            -msoft-float -mno-abicalls -fno-pic -c /tmp/mips_test.c -o /tmp/mips_test.o \
+            && echo "CLANG17_MIPS_I_OK" \
+            || { echo "FATAL: clang-17 cannot codegen MIPS-I"; exit 1; }
+          llvm-objdump-17 -d /tmp/mips_test.o | head -20
+          # Put clang-17 first so the firmware Makefile picks it up
+          sudo ln -sf /usr/bin/clang-17 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/ld.lld-17 /usr/local/bin/ld.lld
+          sudo ln -sf /usr/bin/llvm-objcopy-17 /usr/local/bin/llvm-objcopy
+          sudo ln -sf /usr/bin/llvm-objdump-17 /usr/local/bin/llvm-objdump
+          echo "--- which ---"
+          which clang ld.lld llvm-objcopy llvm-objdump
+          clang --version | head -2
       - name: Update feeds and init FXS submodule
         run: |
           ./scripts/feeds update -a
@@ -197,16 +233,30 @@ jobs:
 
           echo "=============== host clang MIPS capability ==============="
           clang --version | head -2
-          printf "int main(void){return 0;}\n" > /tmp/t.c
-          clang --target=mipsel-none-elf -march=mips32 -c /tmp/t.c -o /tmp/t.o
-          echo "HOST_CLANG_MIPS_OK"
+          cat > /tmp/t.c <<'EOF'
+          volatile int x;
+          void f(void) { x = x * 3 + 1; }
+          EOF
+          clang --target=mipsel-unknown-none-elf -march=mips1 -mabi=32 -msoft-float \
+            -mno-abicalls -fno-pic -c /tmp/t.c -o /tmp/t.o
+          echo "HOST_CLANG_MIPS_I_CODEGEN_OK"
 
-          echo "=============== patch firmware/Makefile (?= -> :=) ==============="
+          echo "=============== patch firmware/Makefile ==============="
+          # Two changes per file:
+          #   1) force the concrete clang-17/ld.lld-17 tools (deterministic)
+          #   2) keep the ?= -> := rewrite as a safety net
           found=0
           for mk in $(find -L package/feeds/rtl9617c -path "*/firmware/Makefile" 2>/dev/null); do
             found=$((found + 1))
             echo "--- $mk ---"
+            # hard-assign the versioned tools
+            sed -i -E "s|^CLANG[[:space:]]*\?=.*|CLANG := /usr/bin/clang-17|" "$mk"
+            sed -i -E "s|^LLD[[:space:]]*\?=.*|LLD := /usr/bin/ld.lld-17|" "$mk"
+            sed -i -E "s|^LLVM_OBJCOPY[[:space:]]*\?=.*|LLVM_OBJCOPY := /usr/bin/llvm-objcopy-17|" "$mk"
+            sed -i -E "s|^LLVM_OBJDUMP[[:space:]]*\?=.*|LLVM_OBJDUMP := /usr/bin/llvm-objdump-17|" "$mk"
+            # safety net for any leftover ?= assignments
             sed -i -E "s/^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*\?=/\1 :=/" "$mk"
+            echo "--- result ---"
             grep -E "^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*:=" "$mk"
           done
           if [ "$found" -eq 0 ]; then
