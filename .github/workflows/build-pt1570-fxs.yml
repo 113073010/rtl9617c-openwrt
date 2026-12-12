@@ -82,7 +82,13 @@ jobs:
           clang --version | head -2
       - name: Update feeds and init FXS submodule
         run: |
+          # Add the upstream argon theme feed (not part of OpenWrt's luci feed)
+          echo "src-git argon https://github.com/jerrykuku/luci-theme-argon.git;v3.2.1" >> feeds.conf.default
+          echo "--- feeds.conf.default ---"
+          cat feeds.conf.default
           ./scripts/feeds update -a
+          echo "=============== feeds/argon contents ==============="
+          ls -la feeds/argon/ 2>/dev/null | head -20 || echo "ARGON_FEED_MISSING"
           echo "=============== feeds/rtl9617c contents ==============="
           ls -la feeds/rtl9617c/ | head -40
           echo
@@ -177,6 +183,8 @@ jobs:
           # Themes
           echo "CONFIG_PACKAGE_luci-theme-bootstrap=y" >> .config
           echo "CONFIG_PACKAGE_luci-theme-argon=y" >> .config
+          # argon needs ucode-mod-math (argon-palette.uc imports { pow } from 'math')
+          echo "CONFIG_PACKAGE_ucode-mod-math=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-base-zh-cn=y" >> .config
           # Useful CLI tools present in stock firmware
@@ -206,7 +214,7 @@ jobs:
           echo "--- check each required package ---"
           for p in kmod-rtl9617c-fxs rtl9617c-fxs-tools rtl9617c-fxs-h248 luci-app-rtl9617c-fxs audio-support \
                    luci-app-rtl9617c-pon luci-app-rtl9617c-qos-v2 kmod-rtl9617c-dpi \
-                   luci-theme-bootstrap rtl9617c-pon-control; do
+                   luci-theme-bootstrap luci-theme-argon ucode-mod-math rtl9617c-pon-control; do
             if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               echo "OK   ${p}"
             else
