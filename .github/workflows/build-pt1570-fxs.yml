@@ -82,13 +82,17 @@ jobs:
           clang --version | head -2
       - name: Update feeds and init FXS submodule
         run: |
-          # Add the upstream argon theme feed (not part of OpenWrt's luci feed)
-          echo "src-git argon https://github.com/jerrykuku/luci-theme-argon.git;v3.2.1" >> feeds.conf.default
-          echo "--- feeds.conf.default ---"
-          cat feeds.conf.default
+          # argon theme is NOT a proper feed: `feeds update` fails to build its
+          # index ("target pattern contains no %"), so clone it straight into
+          # package/ where the buildroot picks it up directly.
+          rm -rf package/luci-theme-argon
+          git clone --depth 1 -b v3.2.1 \
+            https://github.com/jerrykuku/luci-theme-argon.git \
+            package/luci-theme-argon
+          echo "=============== package/luci-theme-argon ==============="
+          ls -la package/luci-theme-argon/ | head -20 || echo "ARGON_CLONE_FAILED"
+          test -f package/luci-theme-argon/Makefile && echo "ARGON_MAKEFILE_PRESENT" || echo "ARGON_MAKEFILE_MISSING"
           ./scripts/feeds update -a
-          echo "=============== feeds/argon contents ==============="
-          ls -la feeds/argon/ 2>/dev/null | head -20 || echo "ARGON_FEED_MISSING"
           echo "=============== feeds/rtl9617c contents ==============="
           ls -la feeds/rtl9617c/ | head -40
           echo
