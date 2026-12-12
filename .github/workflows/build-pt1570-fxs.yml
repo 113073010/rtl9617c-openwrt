@@ -28,7 +28,11 @@ jobs:
           echo "=== Compare with upstream refactor branch ==="
           UPSTREAM_URL="https://github.com/lyq1996/rtl9617c-openwrt.git"
           git remote add upstream "$UPSTREAM_URL" 2>/dev/null || git remote set-url upstream "$UPSTREAM_URL"
-          git fetch --depth=1 upstream refactor 2>&1 | tail -3
+          # NOTE: no --depth here. A shallow fetch makes the two histories look
+          # "unrelated" and `git merge` then aborts with
+          # "refusing to merge unrelated histories".
+          git fetch upstream refactor 2>&1 | tail -3
+          git fetch origin build-fxs 2>&1 | tail -2
 
           UP_SHA=$(git rev-parse FETCH_HEAD)
           LOCAL_SHA=$(git rev-parse HEAD)
@@ -60,7 +64,7 @@ jobs:
 
           UP_SHA="${{ steps.upstream.outputs.UP_SHA }}"
           echo "Merging upstream $UP_SHA into build-fxs ..."
-          git merge --no-edit "$UP_SHA" || {
+          git merge --no-edit --allow-unrelated-histories "$UP_SHA" || {
             echo "MERGE_CONFLICT"
             git diff --name-only --diff-filter=U
             exit 1
