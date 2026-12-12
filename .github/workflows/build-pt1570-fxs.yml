@@ -6,6 +6,9 @@ on:
     branches: [ build-fxs ]
     paths:
       - '.github/workflows/build-pt1570-fxs.yml'
+  # Daily check for upstream updates (05:17 UTC = 13:17 Beijing)
+  schedule:
+    - cron: '17 5 * * *'
 
 jobs:
   build:
@@ -16,7 +19,55 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: build-fxs
-          fetch-depth: 1
+          # full history is required: we compare against upstream and may merge it
+          fetch-depth: 0
+
+      - name: Check upstream for new commits
+        id: upstream
+        run: |
+          echo "=== Compare with upstream refactor branch ==="
+          UPSTREAM_URL="https://github.com/lyq1996/rtl9617c-openwrt.git"
+          git remote add upstream "$UPSTREAM_URL" 2>/dev/null || git remote set-url upstream "$UPSTREAM_URL"
+          git fetch --depth=1 upstream refactor 2>&1 | tail -3
+
+          UP_SHA=$(git rev-parse FETCH_HEAD)
+          LOCAL_SHA=$(git rev-parse HEAD)
+          echo "upstream refactor HEAD: $UP_SHA"
+          echo "local build-fxs  HEAD: $LOCAL_SHA"
+
+          # 有多少个上游提交还没并进来（完整历史已 fetch，可安全使用 rev-list）
+          PENDING=$(git rev-list --count "HEAD..$UP_SHA" 2>/dev/null || echo "1")
+          echo "pending upstream commits: $PENDING"
+
+          if [ "$PENDING" = "0" ]; then
+            echo "ALREADY_UP_TO_DATE=true" >> "$GITHUB_OUTPUT"
+            echo "STATUS=up-to-date"
+            echo "Local already contains upstream $UP_SHA"
+          else
+            echo "ALREADY_UP_TO_DATE=false" >> "$GITHUB_OUTPUT"
+            echo "STATUS=outdated"
+            echo "UP_SHA=$UP_SHA" >> "$GITHUB_OUTPUT"
+            echo "Upstream is $PENDING commit(s) ahead, will merge"
+            echo "--- new upstream commits ---"
+            git log --oneline "HEAD..$UP_SHA" | head -20
+          fi
+
+      - name: Merge upstream into build-fxs
+        if: steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          UP_SHA="${{ steps.upstream.outputs.UP_SHA }}"
+          echo "Merging upstream $UP_SHA into build-fxs ..."
+          git merge --no-edit "$UP_SHA" || {
+            echo "MERGE_CONFLICT"
+            git diff --name-only --diff-filter=U
+            exit 1
+          }
+          echo "--- merged result ---"
+          git log --oneline -5
+          git push origin HEAD:build-fxs || echo "PUSH_FAILED (may be protected branch)"
 
       - name: Free disk space
         run: |
@@ -26,6 +77,7 @@ jobs:
           df -h /
 
       - name: Install build dependencies
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison \
@@ -45,6 +97,7 @@ jobs:
           rustc --version
 
       - name: Install LLVM 17 (MIPS backend required for bare-metal PE firmware)
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           # Ubuntu 22.04 ships clang 14, whose MIPS backend lacks MIPS-I
           # code generation ("Code generation for MIPS-I is not implemented").
@@ -81,6 +134,7 @@ jobs:
           which clang ld.lld llvm-objcopy llvm-objdump
           clang --version | head -2
       - name: Update feeds and init FXS submodule
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           # argon theme is NOT a proper feed: `feeds update` fails to build its
           # index ("target pattern contains no %"), so clone it straight into
@@ -116,6 +170,7 @@ jobs:
           rm -f tmp/.config-package.in tmp/.config-target.in 2>/dev/null || true
 
       - name: Patch version numbers (avoid invalid apk version)
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           echo "=============== why this is needed ==============="
           echo "Without a .git checkout, REVISION becomes 'unknown' and"
@@ -144,6 +199,7 @@ jobs:
           echo "VERSION_PATCH_OK"
 
       - name: Configure for PT1570-H10-CU with FXS/H248
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           echo "CONFIG_TARGET_rtl9617c=y" > .config
           echo "CONFIG_TARGET_rtl9617c_generic=y" >> .config
@@ -232,6 +288,7 @@ jobs:
           echo "ALL_CORE_PACKAGES_OK"
 
       - name: Patch MIPS bare-metal firmware to use host clang
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           set -e
           # rtl9617c-pe-offload / rtl9617c-wfo-firmware build bare-metal MIPS
@@ -279,15 +336,17 @@ jobs:
           echo "MIPS_CLANG_PATCH_DONE ($found files)"
 
       - name: Download all sources
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           make download -j8 || make download -j1 V=s
 
       - name: Build firmware
+        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
         run: |
           make -j$(nproc) || make -j1 V=s
 
       - name: Verify firmware contains FXS/H248
-        if: always()
+        if: always() && (github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false')
         run: |
           echo "=============== firmware files ==============="
           find bin/targets -name "*.itb" -exec ls -la {} \;
@@ -299,14 +358,14 @@ jobs:
           ls bin/targets/rtl9617c/generic/packages/ 2>/dev/null | grep -iE "fxs|h248" || echo "NO_FXS_IPK"
 
       - name: Collect artifacts
-        if: always()
+        if: always() && (github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false')
         run: |
           mkdir -p out
           find bin/targets -type f \( -name "*sysupgrade*" -o -name "*recovery*" -o -name "*.itb" -o -name "sha256sums" \) -exec cp -v {} out/ \; || true
           ls -la out/
 
       - name: Upload firmware
-        if: always()
+        if: always() && (github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false')
         uses: actions/upload-artifact@v4
         with:
           name: pt1570-h10-cu-fxs-firmware
