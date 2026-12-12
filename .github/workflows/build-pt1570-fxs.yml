@@ -172,7 +172,23 @@ jobs:
           echo "=============== package/luci-theme-argon ==============="
           ls -la package/luci-theme-argon/ | head -20 || echo "ARGON_CLONE_FAILED"
           test -f package/luci-theme-argon/Makefile && echo "ARGON_MAKEFILE_PRESENT" || echo "ARGON_MAKEFILE_MISSING"
+
+          # rtl9617c_toys is the new optional community feed added upstream
+          # (commit 0735e17). It ships luci-app-rtl9617c-status-temp, which is
+          # what provides the SoC temperature row on the LuCI overview page.
+          # Without it that package cannot be resolved and defconfig drops it.
+          echo "=============== ensure rtl9617c_toys feed ==============="
+          if grep -q 'src-git rtl9617c_toys' feeds.conf.default; then
+            echo "TOYS_FEED_PRESENT (already in feeds.conf.default)"
+          else
+            echo "src-git rtl9617c_toys https://github.com/crysister/rtl9617c-toys.git;main" >> feeds.conf.default
+            echo "TOYS_FEED_ADDED"
+          fi
+          grep 'src-git' feeds.conf.default
+
           ./scripts/feeds update -a
+          echo "=============== feeds/rtl9617c_toys contents ==============="
+          ls -la feeds/rtl9617c_toys/ 2>/dev/null | head -20 || echo "TOYS_FEED_MISSING"
           echo "=============== feeds/rtl9617c contents ==============="
           ls -la feeds/rtl9617c/ | head -40
           echo
@@ -300,7 +316,7 @@ jobs:
           echo "--- check each required package ---"
           for p in kmod-rtl9617c-fxs rtl9617c-fxs-tools rtl9617c-fxs-h248 luci-app-rtl9617c-fxs audio-support \
                    luci-app-rtl9617c-pon luci-app-rtl9617c-qos-v2 kmod-rtl9617c-dpi \
-                   luci-theme-bootstrap luci-theme-argon ucode-mod-math rtl9617c-pon-control; do
+                   luci-theme-bootstrap luci-theme-argon ucode-mod-math luci-app-rtl9617c-status-temp rtl9617c-pon-control; do
             if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               echo "OK   ${p}"
             else
