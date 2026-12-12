@@ -22,42 +22,64 @@ jobs:
           # full history is required: we compare against upstream and may merge it
           fetch-depth: 0
 
-      - name: Check upstream for new commits
+      - name: Check upstream and last build
         id: upstream
         run: |
-          echo "=== Compare with upstream refactor branch ==="
+          echo "=== 1) How many commits is upstream ahead? ==="
           UPSTREAM_URL="https://github.com/lyq1996/rtl9617c-openwrt.git"
           git remote add upstream "$UPSTREAM_URL" 2>/dev/null || git remote set-url upstream "$UPSTREAM_URL"
-          # NOTE: no --depth here. A shallow fetch makes the two histories look
-          # "unrelated" and `git merge` then aborts with
-          # "refusing to merge unrelated histories".
-          git fetch upstream refactor 2>&1 | tail -3
-          git fetch origin build-fxs 2>&1 | tail -2
+          git fetch upstream refactor 2>&1 | tail -2
 
           UP_SHA=$(git rev-parse FETCH_HEAD)
           LOCAL_SHA=$(git rev-parse HEAD)
           echo "upstream refactor HEAD: $UP_SHA"
           echo "local build-fxs  HEAD: $LOCAL_SHA"
 
-          # 有多少个上游提交还没并进来（完整历史已 fetch，可安全使用 rev-list）
           PENDING=$(git rev-list --count "HEAD..$UP_SHA" 2>/dev/null || echo "1")
           echo "pending upstream commits: $PENDING"
 
           if [ "$PENDING" = "0" ]; then
-            echo "ALREADY_UP_TO_DATE=true" >> "$GITHUB_OUTPUT"
-            echo "STATUS=up-to-date"
-            echo "Local already contains upstream $UP_SHA"
+            echo "UP_TO_DATE=true" >> "$GITHUB_OUTPUT"
           else
-            echo "ALREADY_UP_TO_DATE=false" >> "$GITHUB_OUTPUT"
-            echo "STATUS=outdated"
+            echo "UP_TO_DATE=false" >> "$GITHUB_OUTPUT"
             echo "UP_SHA=$UP_SHA" >> "$GITHUB_OUTPUT"
-            echo "Upstream is $PENDING commit(s) ahead, will merge"
             echo "--- new upstream commits ---"
             git log --oneline "HEAD..$UP_SHA" | head -20
           fi
 
+          echo ""
+          echo "=== 2) Was THIS commit already built? ==="
+          # 从最近的 artifact 名称里找出上次编译的 SHA
+          LAST_BUILT=""
+          if [ -f .last-build-sha ]; then
+            LAST_BUILT=$(tr -d '[:space:]' < .last-build-sha)
+          fi
+          echo "last built SHA: ${LAST_BUILT:-<none>}"
+          echo "this    SHA:    $LOCAL_SHA"
+
+          if [ "$LAST_BUILT" = "$LOCAL_SHA" ]; then
+            echo "NEEDS_BUILD=false" >> "$GITHUB_OUTPUT"
+            echo "This exact commit was already built. Skipping."
+          else
+            echo "NEEDS_BUILD=true" >> "$GITHUB_OUTPUT"
+            echo "No artifact for $LOCAL_SHA yet. Building."
+          fi
+
+          # 最终决定：手动触发时永远编译；定时触发时只在需要时编译
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "SHOULD_BUILD=true" >> "$GITHUB_OUTPUT"
+            echo "Manual/push run -> always build"
+          elif [ "$PENDING" != "0" ] || [ "$LAST_BUILT" != "$LOCAL_SHA" ]; then
+            echo "SHOULD_BUILD=true" >> "$GITHUB_OUTPUT"
+            echo "Scheduled run -> upstream changed or new commit -> build"
+          else
+            echo "SHOULD_BUILD=false" >> "$GITHUB_OUTPUT"
+            echo "Scheduled run -> already up to date and already built -> skip"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Merge upstream into build-fxs
-        if: steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.UP_TO_DATE == 'false'
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -81,7 +103,7 @@ jobs:
           df -h /
 
       - name: Install build dependencies
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison \
@@ -101,7 +123,7 @@ jobs:
           rustc --version
 
       - name: Install LLVM 17 (MIPS backend required for bare-metal PE firmware)
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           # Ubuntu 22.04 ships clang 14, whose MIPS backend lacks MIPS-I
           # code generation ("Code generation for MIPS-I is not implemented").
@@ -138,7 +160,7 @@ jobs:
           which clang ld.lld llvm-objcopy llvm-objdump
           clang --version | head -2
       - name: Update feeds and init FXS submodule
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           # argon theme is NOT a proper feed: `feeds update` fails to build its
           # index ("target pattern contains no %"), so clone it straight into
@@ -174,7 +196,7 @@ jobs:
           rm -f tmp/.config-package.in tmp/.config-target.in 2>/dev/null || true
 
       - name: Patch version numbers (avoid invalid apk version)
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           echo "=============== why this is needed ==============="
           echo "Without a .git checkout, REVISION becomes 'unknown' and"
@@ -203,7 +225,7 @@ jobs:
           echo "VERSION_PATCH_OK"
 
       - name: Configure for PT1570-H10-CU with FXS/H248
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           echo "CONFIG_TARGET_rtl9617c=y" > .config
           echo "CONFIG_TARGET_rtl9617c_generic=y" >> .config
@@ -292,7 +314,7 @@ jobs:
           echo "ALL_CORE_PACKAGES_OK"
 
       - name: Patch MIPS bare-metal firmware to use host clang
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           set -e
           # rtl9617c-pe-offload / rtl9617c-wfo-firmware build bare-metal MIPS
@@ -340,17 +362,17 @@ jobs:
           echo "MIPS_CLANG_PATCH_DONE ($found files)"
 
       - name: Download all sources
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           make download -j8 || make download -j1 V=s
 
       - name: Build firmware
-        if: github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false'
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           make -j$(nproc) || make -j1 V=s
 
       - name: Verify firmware contains FXS/H248
-        if: always() && (github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false')
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           echo "=============== firmware files ==============="
           find bin/targets -name "*.itb" -exec ls -la {} \;
@@ -362,17 +384,32 @@ jobs:
           ls bin/targets/rtl9617c/generic/packages/ 2>/dev/null | grep -iE "fxs|h248" || echo "NO_FXS_IPK"
 
       - name: Collect artifacts
-        if: always() && (github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false')
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         run: |
           mkdir -p out
           find bin/targets -type f \( -name "*sysupgrade*" -o -name "*recovery*" -o -name "*.itb" -o -name "sha256sums" \) -exec cp -v {} out/ \; || true
           ls -la out/
 
       - name: Upload firmware
-        if: always() && (github.event_name != 'schedule' || steps.upstream.outputs.ALREADY_UP_TO_DATE == 'false')
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: pt1570-h10-cu-fxs-firmware
           path: out/
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Record built commit
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rev-parse HEAD > .last-build-sha
+          git add -f .last-build-sha
+          if git diff --cached --quiet; then
+            echo "SHA unchanged, nothing to record"
+          else
+            git commit -m "chore: record built commit $(git rev-parse --short HEAD)"
+            git push origin HEAD:build-fxs || echo "PUSH_FAILED (branch may be protected)"
+          fi
+          echo "Recorded: $(cat .last-build-sha)"
