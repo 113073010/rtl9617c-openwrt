@@ -25,11 +25,11 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 +			   macvlans lack DEVTYPE in uevent, so devtype can be null. */
 +			push(devs, ...resolve_offload_port(devname, use_prefix));
 +
-+			let lower;
++			let lower_entry;
 +
-+			while ((lower = dir.read()) != null)
-+				if (index(lower, "lower_") === 0)
-+					push(devs, ...resolve_lower_devices(devstatus, substr(lower, 6), use_prefix));
++			while ((lower_entry = dir.read()) != null)
++				if (index(lower_entry, "lower_") === 0)
++					push(devs, ...resolve_lower_devices(devstatus, substr(lower_entry, 6), use_prefix));
 +
 +			break;
 +
