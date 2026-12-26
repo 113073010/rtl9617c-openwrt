@@ -42,10 +42,10 @@ index 0ed5bee..cfa84bf 100644
  		rtw89_sta_unset_link(rtwsta, link_id);
  	}
 diff --git a/drivers/net/wireless/realtek/rtw89/wfo.c b/drivers/net/wireless/realtek/rtw89/wfo.c
-index f00d3f9..407dc62 100644
+index 15941be..22aa84b 100644
 --- a/drivers/net/wireless/realtek/rtw89/wfo.c
 +++ b/drivers/net/wireless/realtek/rtw89/wfo.c
-@@ -1771,6 +1771,7 @@ void rtw89_wfo_sta_assoc(struct rtw89_dev *rtwdev, struct ieee80211_vif *vif,
+@@ -1764,6 +1764,7 @@ void rtw89_wfo_sta_assoc(struct rtw89_dev *rtwdev, struct ieee80211_vif *vif,
  	const struct rtl9617c_wfo_backend_ops *ops;
  	struct rtl9617c_wfo_sta_caps caps;
  	unsigned int macid;
@@ -53,7 +53,7 @@ index f00d3f9..407dc62 100644
  
  	if (!wfo || !sta)
  		return;
-@@ -1788,6 +1789,10 @@ void rtw89_wfo_sta_assoc(struct rtw89_dev *rtwdev, struct ieee80211_vif *vif,
+@@ -1781,6 +1782,10 @@ void rtw89_wfo_sta_assoc(struct rtw89_dev *rtwdev, struct ieee80211_vif *vif,
  	if (ops && wfo->wfo_ctx && READ_ONCE(wfo->tx_active) && ops->sta_assoc)
  		ops->sta_assoc(wfo->wfo_ctx, &caps, associated);
  	mutex_unlock(&wfo->ctrl_mutex);

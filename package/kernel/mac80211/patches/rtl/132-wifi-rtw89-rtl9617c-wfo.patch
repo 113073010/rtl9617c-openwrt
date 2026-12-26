@@ -16,7 +16,7 @@ index ce7b07e..495d3e2 100644
  rtw89_8851b-objs := rtw8851b.o \
  		    rtw8851b_table.o \
 diff --git a/drivers/net/wireless/realtek/rtw89/core.c b/drivers/net/wireless/realtek/rtw89/core.c
-index 58bd701..218d34c 100644
+index ea29c6e..1174acc 100644
 --- a/drivers/net/wireless/realtek/rtw89/core.c
 +++ b/drivers/net/wireless/realtek/rtw89/core.c
 @@ -19,6 +19,7 @@
@@ -170,12 +170,11 @@ index 58bd701..218d34c 100644
  void rtw89_release_mac_id(struct rtw89_dev *rtwdev, u8 mac_id)
  {
  	clear_bit(mac_id, rtwdev->mac_id_map);
-@@ -7633,8 +7679,12 @@ static int rtw89_core_register_hw(struct rtw89_dev *rtwdev)
+@@ -7635,8 +7681,11 @@ static int rtw89_core_register_hw(struct rtw89_dev *rtwdev)
  
  	hw->wiphy->sar_capa = &rtw89_sar_capa;
  
-+	if (!rtw89_wfo_init(rtwdev))
-+		rtw89_wfo_configure_hw(rtwdev, hw);
++	rtw89_wfo_init(rtwdev);
 +
  	ret = ieee80211_register_hw(hw);
  	if (ret) {
@@ -183,7 +182,7 @@ index 58bd701..218d34c 100644
  		rtw89_err(rtwdev, "failed to register hw\n");
  		return ret;
  	}
-@@ -7651,6 +7701,7 @@ static int rtw89_core_register_hw(struct rtw89_dev *rtwdev)
+@@ -7653,6 +7702,7 @@ static int rtw89_core_register_hw(struct rtw89_dev *rtwdev)
  
  err_unregister_hw:
  	ieee80211_unregister_hw(hw);
@@ -191,7 +190,7 @@ index 58bd701..218d34c 100644
  
  	return ret;
  }
-@@ -7661,6 +7712,7 @@ static void rtw89_core_unregister_hw(struct rtw89_dev *rtwdev)
+@@ -7663,6 +7713,7 @@ static void rtw89_core_unregister_hw(struct rtw89_dev *rtwdev)
  
  	rtw89_rfkill_polling_deinit(rtwdev);
  	ieee80211_unregister_hw(hw);
@@ -199,7 +198,7 @@ index 58bd701..218d34c 100644
  }
  
  #ifdef CONFIG_LEDS_CLASS
-@@ -7810,6 +7862,7 @@ int rtw89_core_register(struct rtw89_dev *rtwdev)
+@@ -7812,6 +7863,7 @@ int rtw89_core_register(struct rtw89_dev *rtwdev)
  
  	rtw89_phy_dm_init_data(rtwdev);
  	rtw89_debugfs_init(rtwdev);
@@ -820,10 +819,10 @@ index bde0258..8d5d36a 100644
  	default:
 diff --git a/drivers/net/wireless/realtek/rtw89/wfo.c b/drivers/net/wireless/realtek/rtw89/wfo.c
 new file mode 100644
-index 0000000..f00d3f9
+index 0000000..15941be
 --- /dev/null
 +++ b/drivers/net/wireless/realtek/rtw89/wfo.c
-@@ -0,0 +1,1968 @@
+@@ -0,0 +1,1961 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Minimal-invasive runtime registration interface and mac80211/rtw89 ABI
@@ -2035,13 +2034,6 @@ index 0000000..f00d3f9
 +	return 0;
 +}
 +
-+void rtw89_wfo_configure_hw(struct rtw89_dev *rtwdev, struct ieee80211_hw *hw)
-+{
-+	/* Applied inside rtw89_wfo_bind_locked() once backend probes; keep hook
-+	 * for explicit late-bind callers before ieee80211_register_hw().
-+	 */
-+}
-+
 +void rtw89_wfo_exit(struct rtw89_dev *rtwdev)
 +{
 +	struct rtw89_wfo *wfo = rtwdev->wfo;
@@ -2794,10 +2786,10 @@ index 0000000..f00d3f9
 +#endif
 diff --git a/drivers/net/wireless/realtek/rtw89/wfo.h b/drivers/net/wireless/realtek/rtw89/wfo.h
 new file mode 100644
-index 0000000..c66edb0
+index 0000000..b2fa908
 --- /dev/null
 +++ b/drivers/net/wireless/realtek/rtw89/wfo.h
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,162 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef __RTW89_WFO_H__
 +#define __RTW89_WFO_H__
@@ -2825,7 +2817,6 @@ index 0000000..c66edb0
 +#ifdef RTW89_HAS_RTL9617C_WFO
 +
 +int rtw89_wfo_init(struct rtw89_dev *rtwdev);
-+void rtw89_wfo_configure_hw(struct rtw89_dev *rtwdev, struct ieee80211_hw *hw);
 +void rtw89_wfo_exit(struct rtw89_dev *rtwdev);
 +int rtw89_wfo_attach(struct rtw89_dev *rtwdev);
 +void rtw89_wfo_detach(struct rtw89_dev *rtwdev);
@@ -2877,8 +2868,6 @@ index 0000000..c66edb0
 +#else
 +
 +static inline int rtw89_wfo_init(struct rtw89_dev *rtwdev) { return -EOPNOTSUPP; }
-+static inline void rtw89_wfo_configure_hw(struct rtw89_dev *rtwdev,
-+					  struct ieee80211_hw *hw) {}
 +static inline void rtw89_wfo_exit(struct rtw89_dev *rtwdev) {}
 +static inline int rtw89_wfo_attach(struct rtw89_dev *rtwdev) { return 0; }
 +static inline void rtw89_wfo_detach(struct rtw89_dev *rtwdev) {}
