@@ -8,12 +8,12 @@ Signed-off-by: Leo <62428370+LeoooChen@users.noreply.github.com>
 
 --- a/root/etc/hotplug.d/iface/20-firewall
 +++ b/root/etc/hotplug.d/iface/20-firewall
-@@ -7,7 +7,7 @@
- }
+@@ -8,7 +8,7 @@
  
  [ "$ACTION" = ifup -o "$ACTION" = ifupdate ] || exit 0
--[ "$ACTION" = ifupdate -a -z "$IFUPDATE_ADDRESSES" -a -z "$IFUPDATE_DATA" ] && exit 0
-+[ "$ACTION" = ifupdate -a -z "$IFUPDATE_ADDRESSES" -a -z "$IFUPDATE_DATA" -a -z "$IFUPDATE_TOPOLOGY" ] && exit 0
+ [ "$ACTION" = ifupdate -a -z "$IFUPDATE_ADDRESSES" -a -z "$IFUPDATE_DATA" \
+-  -a -z "$IFUPDATE_ROUTES" ] && exit 0
++  -a -z "$IFUPDATE_ROUTES" -a -z "$IFUPDATE_TOPOLOGY" ] && exit 0
  
  /etc/init.d/firewall enabled || exit 0
  
