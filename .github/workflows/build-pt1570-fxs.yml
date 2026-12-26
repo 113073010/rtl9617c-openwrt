@@ -186,6 +186,126 @@ jobs:
           fi
           grep 'src-git' feeds.conf.default
 
+          # =============== MaoFan theme + dashboard (huladabang/luci-theme-maofan) ===============
+          # Official repo ships OpenWrt packages under packages/:
+          #   maofan-data (collector/rpcd/pon.uc), maofan-stun (C NAT probe),
+          #   luci-app-maofan (dashboard), luci-theme-maofan (theme)
+          # Pinned to v1.3.4 (main tip c9e3261b) for reproducible builds.
+          rm -rf package/maofan
+          rm -rf /tmp/maofan-src
+          git clone --depth 1 -b main \
+            https://github.com/huladabang/luci-theme-maofan.git \
+            /tmp/maofan-src
+          git -C /tmp/maofan-src fetch --depth 1 origin c9e3261bfbc8ed05192b81d4aec982d86a3dfea9 2>/dev/null && \
+            git -C /tmp/maofan-src checkout -q c9e3261bfbc8ed05192b81d4aec982d86a3dfea9 || true
+          MAOFAN_SHA=$(git -C /tmp/maofan-src rev-parse HEAD)
+          echo "maofan repo HEAD: $MAOFAN_SHA"
+          if [ "$MAOFAN_SHA" != "c9e3261bfbc8ed05192b81d4aec982d86a3dfea9" ]; then
+            echo "(note: not pinned commit, using $MAOFAN_SHA)"
+          fi
+          mkdir -p package/maofan
+          cp -a /tmp/maofan-src/packages/. package/maofan/
+          ls -la package/maofan/
+
+          # --- RTL9617C/Taurus PON status shim: MaoFan pon.uc only knows Airoha ponctl / ZTE zte-ponctl ---
+          # Our board exposes `pon-status` (JSON). Feed it through a tiny adapter so the theme's
+          # "光路状态" shows 已注册 instead of 注册中.
+          cp package/maofan/maofan-data/root/usr/share/maofan/pon.uc /tmp/pon.uc.orig
+          cat > package/maofan/maofan-data/root/usr/share/maofan/ponctl-compat.uc <<'PONCOMPAT'
+          #!/usr/bin/env ucode
+          'use strict';
+          // rtl9617c compatibility shim for Airoha `ponctl` — used by MaoFan theme pon.uc.
+          // Queries the Realtek `pon-status` binary (JSON on stdout) and emits an
+          // Airoha-like JSON schema: line/registration/frontend. Accepts any args.
+          import * as fs from 'fs';
+
+          let status = {};
+          try {
+          	let p = fs.popen('pon-status 2>/dev/null', 'r');
+          	if (p) {
+          		let raw = p.read(262144) ?? '';
+          		p.close();
+          		try { status = json(raw); } catch (e) { status = {}; }
+          	}
+          } catch (e) {}
+
+          let summary = (status && type(status.summary) == 'object') ? status.summary : {};
+          let itu = (status && type(status.itu) == 'object') ? status.itu : {};
+          let omci = (type(itu.omci) == 'object') ? itu.omci : {};
+
+          let ploam = trim('' + (summary.ploam_state ?? ''));
+          let registered = (ploam == 'O5');
+          let serdes = trim('' + (status?.driver?.serdes ?? ''));
+          let optical_signal = match(serdes, /rx_los=(\d+)/)?.[1] != '1';
+
+          let res = {
+          	mode: (status && type(status.mode) == 'string') ? status.mode : null,
+          	line: {
+          		active_mode: (status && type(status.mode) == 'string') ? status.mode : null,
+          		optical_signal: optical_signal,
+          		lifecycle: registered ? 'operational' : null,
+          	},
+          	registration: {
+          		mpcp_state: registered ? 'registered' : 'idle',
+          		onu_state: ploam,
+          		// pon.uc takes llid from reg.llid only when llid_valid is truthy
+          		llid_valid: false,
+          		llid: omci.onu_id ?? null,
+          		onu_id: omci.onu_id ?? null,
+          		omcc: omci.omcc ?? null,
+          	},
+          	frontend: {
+          		rx_power_dbm: null,
+          		tx_power_dbm: null,
+          		temperature_celsius: null,
+          		voltage_volts: null,
+          		tx_bias_ma: null,
+          	},
+          	source: 'rtl9617c-ponctl-compat',
+          };
+
+          print(sprintf('%J\n', res));
+          PONCOMPAT
+          chmod 0755 package/maofan/maofan-data/root/usr/share/maofan/ponctl-compat.uc
+          echo "--- apply pon.uc Realtek shim ---"
+          python3 - <<'PYPATCH' || { echo "PON_UC_PATCH_FAILED (anchor missing?)"; exit 1; }
+          import pathlib
+          p = pathlib.Path('package/maofan/maofan-data/root/usr/share/maofan/pon.uc')
+          s = p.read_text(encoding='utf-8')
+          old = "	let bin = find_ponctl_bin();\n	let is_zte = bin && index(bin, 'zte-ponctl') >= 0;\n	let data = null;\n"
+          new = old + (
+          "	let is_rtl = !bin && fs.access('/usr/sbin/pon-status', 'x');\n"
+          "	if (is_rtl) {\n"
+          "		// Realtek RTL9617C/Taurus: pon-status -> Airoha-like schema (compat shim in /usr/share/maofan)\n"
+          "		let raw = run_cmd('ucode /usr/share/maofan/ponctl-compat.uc status --json 2>/dev/null');\n"
+          "		if (length(trim(raw))) {\n"
+          "			try { data = json(raw); } catch (e) {}\n"
+          "		}\n"
+          "	}\n"
+          )
+          if 'is_rtl' not in s:
+              assert old in s, 'pon.uc anchor not found (upstream changed?)'
+              s = s.replace(old, new, 1)
+              p.write_text(s, encoding='utf-8')
+              print('PON_UC_PATCHED')
+          else:
+              print('PON_UC_ALREADY_PATCHED')
+          PYPATCH
+          grep -n "is_rtl\|ponctl-compat" package/maofan/maofan-data/root/usr/share/maofan/pon.uc | head -5
+
+          # --- default to MaoFan theme on fresh install (uci-defaults runs after flash) ---
+          cat > package/maofan/luci-theme-maofan/root/etc/uci-defaults/31-maofan-default <<'UCIELIGO'
+          #!/bin/sh
+          uci -q set luci.main.mediaurlbase='/luci-static/maofan'
+          uci -q set luci.themes.Maofan='/luci-static/maofan'
+          uci -q commit luci
+          exit 0
+          UCIELIGO
+          chmod 0755 package/maofan/luci-theme-maofan/root/etc/uci-defaults/31-maofan-default
+          test -f package/maofan/maofan-data/Makefile && echo "MAOFAN_DATA_MK_OK"
+          test -f package/maofan/luci-app-maofan/Makefile && echo "MAOFAN_APP_MK_OK"
+          test -f package/maofan/luci-theme-maofan/Makefile && echo "MAOFAN_THEME_MK_OK"
+          test -f package/maofan/maofan-stun/Makefile && echo "MAOFAN_STUN_MK_OK"
           ./scripts/feeds update -a
           echo "=============== feeds/rtl9617c_toys contents ==============="
           ls -la feeds/rtl9617c_toys/ 2>/dev/null | head -20 || echo "TOYS_FEED_MISSING"
@@ -294,6 +414,12 @@ jobs:
           # Themes
           echo "CONFIG_PACKAGE_luci-theme-bootstrap=y" >> .config
           echo "CONFIG_PACKAGE_luci-theme-argon=y" >> .config
+          # MaoFan theme + dashboard (huladabang/luci-theme-maofan, local package/maofan)
+          echo "CONFIG_PACKAGE_luci-theme-maofan=y" >> .config
+          echo "CONFIG_PACKAGE_luci-app-maofan=y" >> .config
+          echo "CONFIG_PACKAGE_maofan-data=y" >> .config
+          echo "CONFIG_PACKAGE_maofan-stun=y" >> .config
+          echo "CONFIG_PACKAGE_nlbwmon=y" >> .config
           # argon needs ucode-mod-math (argon-palette.uc imports { pow } from 'math')
           echo "CONFIG_PACKAGE_ucode-mod-math=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y" >> .config
@@ -326,7 +452,7 @@ jobs:
           for p in kmod-rtl9617c-fxs rtl9617c-fxs-tools rtl9617c-fxs-h248 luci-app-rtl9617c-fxs audio-support \
                    luci-app-rtl9617c-pon luci-app-rtl9617c-qos-v2 kmod-rtl9617c-dpi \
                    luci-theme-bootstrap luci-theme-argon ucode-mod-math luci-app-rtl9617c-status-temp rtl9617c-pon-control \
-                   rtl9617c-fxs-sip luci-app-rtl9617c-client-stats luci-app-rtl9617c-iptv-v2 luci-app-rtl9617c-pon-bridge luci-app-rtl9617c-multiwan; do
+                   rtl9617c-fxs-sip luci-app-rtl9617c-client-stats luci-app-rtl9617c-iptv-v2 luci-app-rtl9617c-pon-bridge luci-app-rtl9617c-multiwan luci-app-maofan luci-theme-maofan maofan-data maofan-stun; do
             if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               echo "OK   ${p}"
             else
