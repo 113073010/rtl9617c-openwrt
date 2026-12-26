@@ -1,0 +1,446 @@
+name: Build PT1570-H10-CU with FXS/H248
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ build-fxs ]
+    paths:
+      - '.github/workflows/build-pt1570-fxs.yml'
+  # Daily check for upstream updates (05:17 UTC = 13:17 Beijing)
+  schedule:
+    - cron: '17 5 * * *'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: build-fxs
+          # full history is required: we compare against upstream and may merge it
+          fetch-depth: 0
+
+      - name: Check upstream and last build
+        id: upstream
+        run: |
+          echo "=== 1) How many commits is upstream ahead? ==="
+          UPSTREAM_URL="https://github.com/lyq1996/rtl9617c-openwrt.git"
+          git remote add upstream "$UPSTREAM_URL" 2>/dev/null || git remote set-url upstream "$UPSTREAM_URL"
+          git fetch upstream refactor 2>&1 | tail -2
+
+          UP_SHA=$(git rev-parse FETCH_HEAD)
+          LOCAL_SHA=$(git rev-parse HEAD)
+          echo "upstream refactor HEAD: $UP_SHA"
+          echo "local build-fxs  HEAD: $LOCAL_SHA"
+
+          PENDING=$(git rev-list --count "HEAD..$UP_SHA" 2>/dev/null || echo "1")
+          echo "pending upstream commits: $PENDING"
+
+          if [ "$PENDING" = "0" ]; then
+            echo "UP_TO_DATE=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "UP_TO_DATE=false" >> "$GITHUB_OUTPUT"
+            echo "UP_SHA=$UP_SHA" >> "$GITHUB_OUTPUT"
+            echo "--- new upstream commits ---"
+            git log --oneline "HEAD..$UP_SHA" | head -20
+          fi
+
+          echo ""
+          echo "=== 2) Was THIS commit already built? ==="
+          # 从最近的 artifact 名称里找出上次编译的 SHA
+          LAST_BUILT=""
+          if [ -f .last-build-sha ]; then
+            LAST_BUILT=$(tr -d '[:space:]' < .last-build-sha)
+          fi
+          echo "last built SHA: ${LAST_BUILT:-<none>}"
+          echo "this    SHA:    $LOCAL_SHA"
+
+          if [ "$LAST_BUILT" = "$LOCAL_SHA" ]; then
+            echo "NEEDS_BUILD=false" >> "$GITHUB_OUTPUT"
+            echo "This exact commit was already built. Skipping."
+          else
+            echo "NEEDS_BUILD=true" >> "$GITHUB_OUTPUT"
+            echo "No artifact for $LOCAL_SHA yet. Building."
+          fi
+
+          # 最终决定：手动触发时永远编译；定时触发时只在需要时编译
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "SHOULD_BUILD=true" >> "$GITHUB_OUTPUT"
+            echo "Manual/push run -> always build"
+          elif [ "$PENDING" != "0" ] || [ "$LAST_BUILT" != "$LOCAL_SHA" ]; then
+            echo "SHOULD_BUILD=true" >> "$GITHUB_OUTPUT"
+            echo "Scheduled run -> upstream changed or new commit -> build"
+          else
+            echo "SHOULD_BUILD=false" >> "$GITHUB_OUTPUT"
+            echo "Scheduled run -> already up to date and already built -> skip"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge upstream into build-fxs
+        if: steps.upstream.outputs.UP_TO_DATE == 'false'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          UP_SHA="${{ steps.upstream.outputs.UP_SHA }}"
+          echo "Merging upstream $UP_SHA into build-fxs ..."
+          git merge --no-edit --allow-unrelated-histories "$UP_SHA" || {
+            echo "MERGE_CONFLICT"
+            git diff --name-only --diff-filter=U
+            exit 1
+          }
+          echo "--- merged result ---"
+          git log --oneline -5
+          git push origin HEAD:build-fxs || echo "PUSH_FAILED (may be protected branch)"
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Install build dependencies
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison \
+            build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex \
+            gawk gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev \
+            libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf \
+            python3 python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c \
+            rsync scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget \
+            xmlto xxd zlib1g-dev zstd rsync
+          # Rust for rtl9617c-pon-control (aarch64 musl)
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          source $HOME/.cargo/env
+          rustup target add aarch64-unknown-linux-musl
+          rustc --version
+
+      - name: Install LLVM 17 (MIPS backend required for bare-metal PE firmware)
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          # Ubuntu 22.04 ships clang 14, whose MIPS backend lacks MIPS-I
+          # code generation ("Code generation for MIPS-I is not implemented").
+          # Install LLVM 17 from the official apt.llvm.org repository instead.
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          . /etc/os-release
+          echo "deb http://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-17 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm17.list
+          sudo apt-get update -y
+          sudo apt-get install -y clang-17 lld-17 llvm-17
+          echo "=============== verify clang-17 ==============="
+          clang-17 --version
+          ld.lld-17 --version
+          llvm-objcopy-17 --version | head -2
+          echo "=============== MIPS-I codegen smoke test ==============="
+          # A trivial compile can succeed without a working backend, so use a
+          # real code path that exercises instruction selection.
+          cat > /tmp/mips_test.c <<'EOF'
+          volatile int x;
+          void f(void) { x = x * 3 + 1; }
+          EOF
+          clang-17 --target=mipsel-unknown-none-elf -march=mips1 -mabi=32 \
+            -msoft-float -mno-abicalls -fno-pic -c /tmp/mips_test.c -o /tmp/mips_test.o \
+            && echo "CLANG17_MIPS_I_OK" \
+            || { echo "FATAL: clang-17 cannot codegen MIPS-I"; exit 1; }
+          llvm-objdump-17 -d /tmp/mips_test.o | head -20
+          # Put clang-17 first so the firmware Makefile picks it up
+          sudo ln -sf /usr/bin/clang-17 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/ld.lld-17 /usr/local/bin/ld.lld
+          sudo ln -sf /usr/bin/llvm-objcopy-17 /usr/local/bin/llvm-objcopy
+          sudo ln -sf /usr/bin/llvm-objdump-17 /usr/local/bin/llvm-objdump
+          echo "--- which ---"
+          which clang ld.lld llvm-objcopy llvm-objdump
+          clang --version | head -2
+      - name: Update feeds and init FXS submodule
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          # argon theme is NOT a proper feed: `feeds update` fails to build its
+          # index ("target pattern contains no %"), so clone it straight into
+          # package/ where the buildroot picks it up directly.
+          rm -rf package/luci-theme-argon
+          git clone --depth 1 -b v3.2.1 \
+            https://github.com/jerrykuku/luci-theme-argon.git \
+            package/luci-theme-argon
+          echo "=============== package/luci-theme-argon ==============="
+          ls -la package/luci-theme-argon/ | head -20 || echo "ARGON_CLONE_FAILED"
+          test -f package/luci-theme-argon/Makefile && echo "ARGON_MAKEFILE_PRESENT" || echo "ARGON_MAKEFILE_MISSING"
+
+          # rtl9617c_toys is the new optional community feed added upstream
+          # (commit 0735e17). It ships luci-app-rtl9617c-status-temp, which is
+          # what provides the SoC temperature row on the LuCI overview page.
+          # Without it that package cannot be resolved and defconfig drops it.
+          echo "=============== ensure rtl9617c_toys feed ==============="
+          if grep -q 'src-git rtl9617c_toys' feeds.conf.default; then
+            echo "TOYS_FEED_PRESENT (already in feeds.conf.default)"
+          else
+            echo "src-git rtl9617c_toys https://github.com/crysister/rtl9617c-toys.git;main" >> feeds.conf.default
+            echo "TOYS_FEED_ADDED"
+          fi
+          grep 'src-git' feeds.conf.default
+
+          ./scripts/feeds update -a
+          echo "=============== feeds/rtl9617c_toys contents ==============="
+          ls -la feeds/rtl9617c_toys/ 2>/dev/null | head -20 || echo "TOYS_FEED_MISSING"
+          echo "=============== feeds/rtl9617c contents ==============="
+          ls -la feeds/rtl9617c/ | head -40
+          echo
+          echo "=============== init rtl9617c-fxs submodule ==============="
+          cd feeds/rtl9617c
+          git submodule update --init rtl9617c-fxs || git submodule update --init --recursive rtl9617c-fxs || true
+          echo "--- verify submodule files ---"
+          ls -la rtl9617c-fxs/ 2>/dev/null | head -20 || echo "FXS_SUBMODULE_EMPTY"
+          test -f rtl9617c-fxs/rtl9617c-fxs-h248/Makefile && echo "H248_MAKEFILE_PRESENT" || echo "H248_MAKEFILE_MISSING"
+          test -f rtl9617c-fxs/luci-app-rtl9617c-fxs/Makefile && echo "LUCI_MAKEFILE_PRESENT" || echo "LUCI_MAKEFILE_MISSING"
+          test -f rtl9617c-fxs/rtl9617c-fxs/Makefile && echo "KMOD_MAKEFILE_PRESENT" || echo "KMOD_MAKEFILE_MISSING"
+          cd ../..
+          echo
+          echo "=============== feeds install ==============="
+          ./scripts/feeds install -a
+          echo
+          echo "=============== verify symlinks ==============="
+          ls -la package/feeds/rtl9617c/ 2>/dev/null | head -40 || echo "no package/feeds/rtl9617c"
+          echo
+          echo "=============== purge kconfig cache ==============="
+          rm -f tmp/.config-package.in tmp/.config-target.in 2>/dev/null || true
+
+      - name: Patch version numbers (avoid invalid apk version)
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          echo "=============== why this is needed ==============="
+          echo "Without a .git checkout, REVISION becomes 'unknown' and"
+          echo "COMMITCOUNT produces a timestamp, yielding a package version"
+          echo "like '261205.68064~unknown' which apk rejects with:"
+          echo "  ERROR: info field 'version' has invalid value"
+          echo "Fix: pin base-files version and REVISION to plain values."
+          echo
+          echo "--- before ---"
+          grep -n "PKG_RELEASE:=\$(COMMITCOUNT)" package/base-files/Makefile || true
+          grep -n "^# REVISION:=x" include/version.mk || true
+          echo
+          # 1) base-files: fixed release + version
+          sed -i 's|^PKG_RELEASE:=\$(COMMITCOUNT)|PKG_RELEASE:=1|' package/base-files/Makefile
+          sed -i 's|VERSION:=\$(PKG_RELEASE)~\$(lastword \$(subst -,\ ,\$(REVISION)))|VERSION:=1.0.0|' package/base-files/Makefile
+          sed -i 's|echo \$(PKG_RELEASE)~\$(lastword \$(subst -,\ ,\$(REVISION))) >\$(STAGING_DIR)/base-files.version|echo 1.0.0 >$(STAGING_DIR)/base-files.version|' package/base-files/Makefile
+          # 2) version.mk: deterministic REVISION
+          sed -i 's|^# REVISION:=x|REVISION:=r1|' include/version.mk
+          echo "--- after ---"
+          grep -n "PKG_RELEASE:=\|VERSION:=" package/base-files/Makefile | head -3
+          grep -n "^REVISION" include/version.mk
+          echo
+          echo "--- verify the patch actually applied ---"
+          grep -q "^PKG_RELEASE:=1" package/base-files/Makefile || { echo "FATAL: base-files PKG_RELEASE patch failed"; exit 1; }
+          grep -q "^REVISION:=r1" include/version.mk || { echo "FATAL: version.mk patch failed"; exit 1; }
+          echo "VERSION_PATCH_OK"
+
+      - name: Configure for PT1570-H10-CU with FXS/H248
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          echo "CONFIG_TARGET_taurus=y" > .config
+          echo "CONFIG_TARGET_taurus_generic=y" >> .config
+          echo "CONFIG_TARGET_taurus_generic_DEVICE_youhua_pt1570_h10_cu_2p5g=y" >> .config
+          echo "CONFIG_TARGET_MULTI_PROFILE=n" >> .config
+          echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=n" >> .config
+          echo "CONFIG_TARGET_ALL_PROFILES=n" >> .config
+          # Base LuCI + Chinese
+          echo "CONFIG_PACKAGE_luci=y" >> .config
+          echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
+          echo "CONFIG_ALLOW_DEV_CACERT=y" >> .config
+          echo "CONFIG_ENABLE_SIGNATURE_CHECK=n" >> .config
+          # Audio / sound stack required by FXS PCM
+          echo "CONFIG_PACKAGE_audio-support=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-input-core=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-sound-core=y" >> .config
+          # FXS driver + tools
+          echo "CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" >> .config
+          echo "CONFIG_PACKAGE_rtl9617c-fxs-tools=y" >> .config
+          # H.248 voice gateway daemon (fxs-h248d)
+          echo "CONFIG_PACKAGE_rtl9617c-fxs-h248=y" >> .config
+          # Lightweight SIP/UDP phone daemon (fxs-sipd) sharing the FXS media engine
+          echo "CONFIG_PACKAGE_rtl9617c-fxs-sip=y" >> .config
+          # LuCI FXS dashboard (with H.248 tab)
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-fxs=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-fxs-zh-cn=y" >> .config
+          # --- Full vendor LuCI suite (matches stock firmware feature set) ---
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-pon=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn=y" >> .config
+          # PE coprocessor dashboard (needs rtl9617c-pe-offload, see MIPS clang patch below)
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-pe=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn=y" >> .config
+          echo "CONFIG_PACKAGE_rtl9617c-pe-offload=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-rtl9617c-pe=y" >> .config
+          # Status -> Overview: SoC temperature row (optional enhancement)
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-status-temp=y" >> .config
+          # Optional community widgets (rtl9617c_toys): DHCP table extra columns (IPv6/rates/traffic)
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-client-stats=y" >> .config
+          # RTL9617C IPTV v2 (PE 0-CPU M2U IGMP membership keeper) - in firmware, configure only if needed
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2=y" >> .config
+          # Optional PON L2 bridge assistant (toys) and Multi-WAN suite; both stay inert until configured
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-pon-bridge=y" >> .config
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-multiwan=y" >> .config
+          echo "CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn=y" >> .config
+          echo "CONFIG_PACKAGE_rtl9617c-pon-control=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-rtl9617c-dpi=y" >> .config
+          echo "CONFIG_PACKAGE_kmod-rtl9617c-wfo=y" >> .config
+          echo "CONFIG_PACKAGE_rtl9617c-wfo-firmware=y" >> .config
+          # Themes
+          echo "CONFIG_PACKAGE_luci-theme-bootstrap=y" >> .config
+          echo "CONFIG_PACKAGE_luci-theme-argon=y" >> .config
+          # argon needs ucode-mod-math (argon-palette.uc imports { pow } from 'math')
+          echo "CONFIG_PACKAGE_ucode-mod-math=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-base-zh-cn=y" >> .config
+          # Useful CLI tools present in stock firmware
+          echo "CONFIG_PACKAGE_htop=y" >> .config
+          echo "CONFIG_PACKAGE_iperf3=y" >> .config
+          echo "CONFIG_PACKAGE_ethtool=y" >> .config
+          echo "CONFIG_PACKAGE_socat=y" >> .config
+          echo "CONFIG_PACKAGE_curl=y" >> .config
+          echo "CONFIG_PACKAGE_ip-full=y" >> .config
+          echo "CONFIG_PACKAGE_tc-tiny=y" >> .config
+          echo "CONFIG_PACKAGE_nand-utils=y" >> .config
+          echo "CONFIG_PACKAGE_ubi-utils=y" >> .config
+          echo "CONFIG_PACKAGE_mtd=y" >> .config
+          echo "CONFIG_PACKAGE_conntrack=y" >> .config
+          make defconfig
+
+          echo "--- verify pe-offload / wfo-firmware selected ---"
+          for p in rtl9617c-pe-offload kmod-rtl9617c-pe rtl9617c-wfo-firmware; do
+            if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then echo "OK   ${p}"; else echo "MISS ${p}"; fi
+          done
+          grep -q "^CONFIG_PACKAGE_rtl9617c-pe-offload=y" .config || { echo "FATAL: rtl9617c-pe-offload not selected"; exit 1; }
+          echo "PE_OFFLOAD_SELECTED_OK"
+
+          echo "=============== HARD CHECKS ==============="
+          grep -iE "fxS|fxs|h248|audio-support|sound-core" .config || echo "NO_FXS_SYMBOLS"
+          echo
+          echo "--- check each required package ---"
+          for p in kmod-rtl9617c-fxs rtl9617c-fxs-tools rtl9617c-fxs-h248 luci-app-rtl9617c-fxs audio-support \
+                   luci-app-rtl9617c-pon luci-app-rtl9617c-qos-v2 kmod-rtl9617c-dpi \
+                   luci-theme-bootstrap luci-theme-argon ucode-mod-math luci-app-rtl9617c-status-temp rtl9617c-pon-control \
+                   rtl9617c-fxs-sip luci-app-rtl9617c-client-stats luci-app-rtl9617c-iptv-v2 luci-app-rtl9617c-pon-bridge luci-app-rtl9617c-multiwan; do
+            if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
+              echo "OK   ${p}"
+            else
+              echo "MISS ${p}"
+            fi
+          done
+          echo
+          echo "--- fail if core FXS/H248 missing ---"
+          grep -q "^CONFIG_PACKAGE_kmod-rtl9617c-fxs=y" .config || { echo "FATAL: kmod-rtl9617c-fxs not selected"; exit 1; }
+          grep -q "^CONFIG_PACKAGE_rtl9617c-fxs-h248=y" .config || { echo "FATAL: rtl9617c-fxs-h248 not selected"; exit 1; }
+          echo "ALL_CORE_PACKAGES_OK"
+
+      - name: Patch MIPS bare-metal firmware to use host clang
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          set -e
+          # rtl9617c-pe-offload / rtl9617c-wfo-firmware build bare-metal MIPS
+          # firmware with clang/ld.lld. Their firmware/Makefile uses
+          #   CLANG ?= $(shell command -v clang ...)
+          # and "?=" loses to the CLANG exported by the OpenWrt build, so the
+          # aarch64 cross clang ends up compiling MIPS and dies with:
+          #   fatal error: error in backend: Code generation for MIPS-I is not implemented
+          # Rewriting "?=" to ":=" makes the in-file assignment win, forcing the
+          # host clang (which does support MIPS) to be used instead.
+
+          echo "=============== host clang MIPS capability ==============="
+          clang --version | head -2
+          cat > /tmp/t.c <<'EOF'
+          volatile int x;
+          void f(void) { x = x * 3 + 1; }
+          EOF
+          clang --target=mipsel-unknown-none-elf -march=mips1 -mabi=32 -msoft-float \
+            -mno-abicalls -fno-pic -c /tmp/t.c -o /tmp/t.o
+          echo "HOST_CLANG_MIPS_I_CODEGEN_OK"
+
+          echo "=============== patch firmware/Makefile ==============="
+          # Two changes per file:
+          #   1) force the concrete clang-17/ld.lld-17 tools (deterministic)
+          #   2) keep the ?= -> := rewrite as a safety net
+          found=0
+          for mk in $(find -L package/feeds/rtl9617c -path "*/firmware/Makefile" 2>/dev/null); do
+            found=$((found + 1))
+            echo "--- $mk ---"
+            # hard-assign the versioned tools
+            sed -i -E "s|^CLANG[[:space:]]*\?=.*|CLANG := /usr/bin/clang-17|" "$mk"
+            sed -i -E "s|^LLD[[:space:]]*\?=.*|LLD := /usr/bin/ld.lld-17|" "$mk"
+            sed -i -E "s|^LLVM_OBJCOPY[[:space:]]*\?=.*|LLVM_OBJCOPY := /usr/bin/llvm-objcopy-17|" "$mk"
+            sed -i -E "s|^LLVM_OBJDUMP[[:space:]]*\?=.*|LLVM_OBJDUMP := /usr/bin/llvm-objdump-17|" "$mk"
+            # safety net for any leftover ?= assignments
+            sed -i -E "s/^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*\?=/\1 :=/" "$mk"
+            echo "--- result ---"
+            grep -E "^(CLANG|LLD|LLVM_OBJCOPY|LLVM_OBJDUMP)[[:space:]]*:=" "$mk"
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "FATAL: no firmware/Makefile found (feeds may not be installed yet)"
+            find -L package/feeds/rtl9617c -maxdepth 3 -name Makefile 2>/dev/null | head -20
+            exit 1
+          fi
+          echo "MIPS_CLANG_PATCH_DONE ($found files)"
+
+      - name: Download all sources
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          make download -j8 || make download -j1 V=s
+
+      - name: Build firmware
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          # rtl9617c-pon-control prefers $(STAGING_DIR_HOST)/bin/cargo (OpenWrt host
+          # rust, x86_64-gnu std only) before ~/.cargo/bin/cargo. Point it at the
+          # rustup toolchain installed earlier, which has aarch64-musl std.
+          export RTL9617C_CARGO="$HOME/.cargo/bin/cargo"
+          export RTL9617C_RUSTUP="$HOME/.cargo/bin/rustup"
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Verify firmware contains FXS/H248
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          echo "=============== firmware files ==============="
+          find bin/targets -name "*.itb" -exec ls -la {} \;
+          echo
+          echo "=============== check built packages ==============="
+          find bin/packages -name "*rtl9617c-fxs*" -o -name "*fxs-h248*" 2>/dev/null | head -20 || true
+          echo
+          echo "=============== built ipk list ==============="
+          ls bin/targets/taurus/generic/packages/ 2>/dev/null | grep -iE "fxs|h248" || echo "NO_FXS_IPK"
+
+      - name: Collect artifacts
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          mkdir -p out
+          find bin/targets -type f \( -name "*sysupgrade*" -o -name "*recovery*" -o -name "*.itb" -o -name "sha256sums" \) -exec cp -v {} out/ \; || true
+          ls -la out/
+
+      - name: Upload firmware
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pt1570-h10-cu-fxs-firmware
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Record built commit
+        if: steps.upstream.outputs.SHOULD_BUILD == 'true'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rev-parse HEAD > .last-build-sha
+          git add -f .last-build-sha
+          if git diff --cached --quiet; then
+            echo "SHA unchanged, nothing to record"
+          else
+            git commit -m "chore: record built commit $(git rev-parse --short HEAD)"
+            git push origin HEAD:build-fxs || echo "PUSH_FAILED (branch may be protected)"
+          fi
+          echo "Recorded: $(cat .last-build-sha)"
