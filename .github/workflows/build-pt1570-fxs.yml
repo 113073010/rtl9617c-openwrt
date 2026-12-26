@@ -306,6 +306,140 @@ jobs:
           test -f package/maofan/luci-app-maofan/Makefile && echo "MAOFAN_APP_MK_OK"
           test -f package/maofan/luci-theme-maofan/Makefile && echo "MAOFAN_THEME_MK_OK"
           test -f package/maofan/maofan-stun/Makefile && echo "MAOFAN_STUN_MK_OK"
+          # --- 固话 H.248 status tile: snapshot.uc h248 field + 4th dashboard tile + 4-col CSS ---
+          python3 - <<'H248PATCH' || { echo "H248_TILE_PATCH_FAILED"; exit 1; }
+          #!/usr/bin/env python3
+          """Add a '固话 H.248' status tile to the MaoFan dashboard.
+
+          Patches three files of the MaoFan source tree (as cloned from huladabang/luci-theme-maofan):
+            package/maofan/maofan-data/root/usr/share/maofan/snapshot.uc          -> collect_h248() + snapshot.h248
+            package/maofan/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js
+            package/maofan/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.css
+
+          Idempotent (detects its own markers). Usage: add_h248_tile.py [path-to-package/maofan]
+          """
+          import pathlib
+          import sys
+
+          root = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path('package/maofan')
+          data = root / 'maofan-data' / 'root' / 'usr' / 'share' / 'maofan' / 'snapshot.uc'
+          js = root / 'luci-app-maofan' / 'htdocs' / 'luci-static' / 'resources' / 'maofan' / 'dashboard.js'
+          css = root / 'luci-app-maofan' / 'htdocs' / 'luci-static' / 'resources' / 'maofan' / 'dashboard.css'
+
+
+          def patch(path, old, new, marker):
+              s = path.read_text(encoding='utf-8')
+              if marker in s:
+                  print(f'SKIP {path.name}: already patched')
+                  return
+              if old not in s:
+                  raise SystemExit(f'ANCHOR NOT FOUND in {path}: {old[:90]!r}')
+              if s.count(old) != 1:
+                  raise SystemExit(f'ANCHOR AMBIGUOUS in {path} ({s.count(old)}x): {old[:90]!r}')
+              path.write_text(s.replace(old, new, 1), encoding='utf-8')
+              print(f'PATCHED {path.name}')
+
+
+          # 1) snapshot.uc: collect H.248 voice status from fxs-h248d's runtime JSON
+          snap_old = "let features = collect_features();\n"
+          snap_new = (
+              "let features = collect_features();\n"
+              "\n"
+              "// --- RTL9617C FXS voice (H.248) status for the '固话 H.248' dashboard tile ---\n"
+              "function collect_h248() {\n"
+              "\tlet raw = fs.readfile('/var/run/rtl9617c-fxs/h248_status.json');\n"
+              "\tif (!raw)\n"
+              "\t\treturn null;\n"
+              "\tlet st = parse(raw);\n"
+              "\tif (type(st) != 'object')\n"
+              "\t\treturn null;\n"
+              "\tlet pid = st.pid != null ? +st.pid : 0;\n"
+              "\tlet running = pid > 0 && !!fs.access('/proc/' + pid);\n"
+              "\tlet state = (type(st.reg_state) == 'string') ? st.reg_state : '';\n"
+              "\treturn {\n"
+              "\t\tavailable: true,\n"
+              "\t\trunning,\n"
+              "\t\tregistered: running && (st.registered === true || state == 'registered'),\n"
+              "\t\treg_state: state || null,\n"
+              "\t\tprotocol_ver: st.protocol_ver ?? null,\n"
+              "\t\tactive_mgc_ip: st.active_mgc_ip ?? null,\n"
+              "\t\tactive_mgc_port: st.active_mgc_port ?? null,\n"
+              "\t\tterm_id: st.term_id ?? null,\n"
+              "\t\tcall_state: st.call_state ?? null,\n"
+              "\t\tcaller_id: st.caller_id ?? null,\n"
+              "\t\tpeer_ip: st.peer_ip ?? null,\n"
+              "\t\tuptime_sec: st.uptime_sec ?? null\n"
+              "\t};\n"
+              "}\n"
+              "let h248 = collect_h248();\n"
+          )
+          patch(data, snap_old, snap_new, 'function collect_h248()')
+
+          # expose on the snapshot object returned to the dashboard
+          snap2_old = "\tfeatures,\n\tconnections: {\n"
+          snap2_new = "\tfeatures,\n\th248,\n\tconnections: {\n"
+          patch(data, snap2_old, snap2_new, '\th248,\n\tconnections:')
+
+          # 2) dashboard.js: render the tile next to the 3 feature tiles
+          js_old = (
+              "\t\tui.featuresWrap.replaceChildren(\n"
+              "\t\t\tmakeFeatTile('流量加速', offText, offCls, off.mode === 'hw' ? ('已开启' + offText + '（最佳性能）') : (off.enabled ? ('当前为' + (off.label || offText) + '（软件加速，未开启硬件加速）') : '未开启硬件加速、SFE 或软件流量卸载')),\n"
+              "\t\t\tmakeFeatTile('拥塞控制', ccaText, ccaCls, cca.enabled ? ('已启用 ' + ccaAlgo + ' TCP 拥塞控制算法') : (ccaAlgoRaw ? ('当前使用内核默认算法 ' + ccaAlgo + '，未开启 BBR') : '未检测到 TCP 拥塞控制算法')),\n"
+              "\t\t\tmakeFeatTile('FullCone NAT', fcText, fcOn ? 'is-on' : 'is-off', fcTip)\n"
+              "\t\t);\n"
+          )
+          js_new = (
+              "\t\t// 固话 H.248 (FXS) tile: green '已注册' when fxs-h248d registered to its MGC\n"
+              "\t\tvar voice = s.h248 || null;\n"
+              "\t\tvar voiceUp = !!voice && voice.running !== false;\n"
+              "\t\tvar voiceReg = voiceUp && !!voice.registered;\n"
+              "\t\tvar voiceText = voiceReg ? '已注册' : (voiceUp ? '未注册' : (voice ? '未运行' : '未检测'));\n"
+              "\t\tvar voiceCls = voiceReg ? 'is-on' : 'is-off';\n"
+              "\t\tvar voiceTip = !voice\n"
+              "\t\t\t? '未检测到 H.248 固话状态（fxs-h248d 未运行或设备无 FXS）'\n"
+              "\t\t\t: (voice.running === false\n"
+              "\t\t\t\t? 'fxs-h248d 未运行（状态文件为上次残留）'\n"
+              "\t\t\t\t: ('H.248 固话 ' + voiceText\n"
+              "\t\t\t\t\t+ ' · MGC ' + (voice.active_mgc_ip || '—') + (voice.active_mgc_port ? ':' + voice.active_mgc_port : '')\n"
+              "\t\t\t\t\t+ (voice.protocol_ver != null ? ' · 协议 v' + voice.protocol_ver : '')\n"
+              "\t\t\t\t\t+ ' · ' + (voice.call_state === 'idle' ? '空闲' : (voice.call_state || '未知通话状态'))));\n"
+              "\t\tvar voiceTile = makeFeatTile('固话 H.248', voiceText, voiceCls, voiceTip);\n"
+              "\t\tui.featuresWrap.replaceChildren(\n"
+              "\t\t\tmakeFeatTile('流量加速', offText, offCls, off.mode === 'hw' ? ('已开启' + offText + '（最佳性能）') : (off.enabled ? ('当前为' + (off.label || offText) + '（软件加速，未开启硬件加速）') : '未开启硬件加速、SFE 或软件流量卸载')),\n"
+              "\t\t\tmakeFeatTile('拥塞控制', ccaText, ccaCls, cca.enabled ? ('已启用 ' + ccaAlgo + ' TCP 拥塞控制算法') : (ccaAlgoRaw ? ('当前使用内核默认算法 ' + ccaAlgo + '，未开启 BBR') : '未检测到 TCP 拥塞控制算法')),\n"
+              "\t\t\tmakeFeatTile('FullCone NAT', fcText, fcOn ? 'is-on' : 'is-off', fcTip),\n"
+              "\t\t\tvoiceTile\n"
+              "\t\t);\n"
+          )
+          patch(js, js_old, js_new, "makeFeatTile('固话 H.248'")
+
+          # 3) dashboard.css: 4 columns on desktop, 2x2 on narrow screens
+          css_old = (
+              ".mf-features-row {\n"
+              "\tdisplay: grid;\n"
+              "\tgrid-template-columns: repeat(3, minmax(0, 1fr));\n"
+              "\tgap: 8px;\n"
+              "\tpadding-top: 11px;\n"
+              "}\n"
+          )
+          css_new = (
+              "/* 4 tiles: traffic offload / congestion control / FullCone NAT / FXS H.248 voice */\n"
+              ".mf-features-row {\n"
+              "\tdisplay: grid;\n"
+              "\tgrid-template-columns: repeat(4, minmax(0, 1fr));\n"
+              "\tgap: 8px;\n"
+              "\tpadding-top: 11px;\n"
+              "}\n"
+              "@media (max-width: 520px) {\n"
+              "\t.mf-features-row {\n"
+              "\t\tgrid-template-columns: repeat(2, minmax(0, 1fr));\n"
+              "\t}\n"
+              "}\n"
+          )
+          patch(css, css_old, css_new, 'FXS H.248 voice */')
+          print('ALL OK')
+          H248PATCH
+          grep -n "collect_h248" package/maofan/maofan-data/root/usr/share/maofan/snapshot.uc | head -3
           ./scripts/feeds update -a
           echo "=============== feeds/rtl9617c_toys contents ==============="
           ls -la feeds/rtl9617c_toys/ 2>/dev/null | head -20 || echo "TOYS_FEED_MISSING"
