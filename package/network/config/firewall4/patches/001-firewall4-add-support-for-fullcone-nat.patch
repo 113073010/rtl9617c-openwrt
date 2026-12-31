@@ -35,7 +35,7 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  	option name		lan
 --- a/root/usr/share/firewall4/templates/ruleset.uc
 +++ b/root/usr/share/firewall4/templates/ruleset.uc
-@@ -333,6 +333,12 @@ table inet fw4 {
+@@ -356,6 +356,12 @@ table inet fw4 {
  {%   for (let redirect in fw4.redirects(`dstnat_${zone.name}`)): %}
  		{%+ include("redirect.uc", { fw4, zone, redirect }) %}
  {%   endfor %}
@@ -48,7 +48,7 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  {%   fw4.includes('chain-append', `dstnat_${zone.name}`) %}
  	}
  
-@@ -343,20 +349,26 @@ table inet fw4 {
+@@ -366,20 +372,26 @@ table inet fw4 {
  {%   for (let redirect in fw4.redirects(`srcnat_${zone.name}`)): %}
  		{%+ include("redirect.uc", { fw4, zone, redirect }) %}
  {%   endfor %}
@@ -92,7 +92,7 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  const fs = require("fs");
  const uci = require("uci");
  const ubus = require("ubus");
-@@ -503,6 +505,25 @@ function nft_try_hw_offload(devices) {
+@@ -669,6 +671,25 @@ function nft_try_hw_offload(devices) {
  	return (rc == 0);
  }
  
@@ -118,7 +118,7 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  
  return {
  	read_kernel_version: function() {
-@@ -911,6 +932,18 @@ return {
+@@ -1272,6 +1293,18 @@ return {
  			warn(`[!] ${msg}\n`);
  	},
  
@@ -137,7 +137,7 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  	get: function(sid, opt) {
  		return this.cursor.get("firewall", sid, opt);
  	},
-@@ -1094,6 +1127,21 @@ return {
+@@ -1473,6 +1506,21 @@ return {
  		}
  	},
  
@@ -159,7 +159,7 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  	parse_policy: function(val) {
  		return this.parse_enum(val, [
  			"accept",
-@@ -1533,6 +1581,7 @@ return {
+@@ -1985,6 +2033,7 @@ return {
  			"dnat",
  			"snat",
  			"masquerade",
@@ -167,7 +167,7 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  			"npt",
  			"accept",
  			"reject",
-@@ -2020,6 +2069,8 @@ return {
+@@ -2755,6 +2804,8 @@ return {
  		}
  
  		let defs = this.parse_options(data, {
@@ -176,26 +176,27 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
  			input: [ "policy", "drop" ],
  			output: [ "policy", "drop" ],
  			forward: [ "policy", "drop" ],
-@@ -2054,6 +2105,11 @@ return {
+@@ -2794,6 +2845,12 @@ return {
  
  		delete defs.syn_flood;
  
-+		if (!nft_try_fullcone()) {
++		if ((defs.fullcone || defs.fullcone6) && !nft_try_fullcone()) {
 +			delete defs.fullcone;
++			delete defs.fullcone6;
 +			warn("nft_try_fullcone failed, disable fullcone globally\n");
 +		}
 +
  		this.state.defaults = defs;
  	},
  
-@@ -2299,10 +2355,23 @@ return {
- 		zone.related_subnets = related_subnets;
+@@ -3058,10 +3115,23 @@ return {
  		zone.related_physdevs = related_physdevs;
+ 		zone.related_l3devs = related_l3devs;
  
 -		if (zone.masq || zone.masq6)
 +		if (zone.masq) {
  			zone.dflags.snat = true;
-+			if (this.state.defaults.fullcone) {
++			if (this.state.defaults?.fullcone) {
 +				zone.dflags.dnat = true;
 +				this.myinfo_section(data, "IPv4 fullcone enabled for zone '" + zone.name + "'");
 +			}
@@ -203,14 +204,14 @@ Renew: ZiMing Mo <msylgj@immortalwrt.org>
 +
 +		if (zone.masq6) {
 +			zone.dflags.snat = true;
-+			if (this.state.defaults.fullcone6) {
++			if (this.state.defaults?.fullcone6) {
 +				zone.dflags.dnat = true;
 +				this.myinfo_section(data, "IPv6 fullcone enabled for zone '" + zone.name + "'");
 +			}
 +		}
  
 -		if ((zone.auto_helper && !(zone.masq || zone.masq6)) || length(zone.helper)) {
-+		if ((zone.auto_helper && !(zone.masq || zone.masq6 || this.state.defaults.fullcone || this.state.defaults.fullcone6)) || length(zone.helper)) {
++		if ((zone.auto_helper && !(zone.masq || zone.masq6 || this.state.defaults?.fullcone || this.state.defaults?.fullcone6)) || length(zone.helper)) {
  			zone.dflags.helper = false;
  
  			for (let helper in (length(zone.helper) ? zone.helper : this.state.helpers)) {

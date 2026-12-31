@@ -12,7 +12,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 
 --- a/root/usr/share/ucode/fw4.uc
 +++ b/root/usr/share/ucode/fw4.uc
-@@ -494,6 +494,23 @@
+@@ -553,6 +553,23 @@ function resolve_lower_devices(devstatus
  
  			break;
  
@@ -29,7 +29,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 +
 +			while ((lower_entry = dir.read()) != null)
 +				if (index(lower_entry, "lower_") === 0)
-+					push(devs, ...resolve_lower_devices(devstatus, substr(lower_entry, 6), use_prefix));
++					push(devs, ...resolve_lower_devices(devstatus, substr(lower_entry, 6), use_prefix, seen));
 +
 +			break;
 +
@@ -50,7 +50,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  
  -- Testcase --
  {%
-@@ -535,6 +536,10 @@
+@@ -535,6 +536,10 @@ INTERFACE=ipip1
  ["lower_w6"]
  -- End --
  
@@ -61,7 +61,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  -- File fs/opendir~_sys_class_net_pppoe-tw4.json --
  []
  -- End --
-@@ -645,7 +650,7 @@
+@@ -645,7 +650,7 @@ table inet fw4 {
  
  	flowtable ft {
  		hook ingress priority 0;
@@ -70,7 +70,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  		counter;
  	}
  
-@@ -868,6 +873,7 @@
+@@ -868,6 +873,7 @@ table inet fw4 {
  [call] fs.opendir path </sys/class/net/w5.7>
  [call] fs.opendir path </sys/class/net/w5>
  [call] fs.opendir path </sys/class/net/mv6>
@@ -80,7 +80,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  [call] fs.opendir path </sys/class/net/ipip1>
 --- a/tests/01_configuration/12_flow_offloading_hw_encaps
 +++ b/tests/01_configuration/12_flow_offloading_hw_encaps
-@@ -534,6 +534,10 @@
+@@ -534,6 +534,10 @@ INTERFACE=ipip1
  ["lower_w6"]
  -- End --
  
@@ -91,7 +91,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  -- File fs/opendir~_sys_class_net_pppoe-tw4.json --
  []
  -- End --
-@@ -644,7 +648,7 @@
+@@ -644,7 +648,7 @@ table inet fw4 {
  
  	flowtable ft {
  		hook ingress priority 0;
@@ -100,7 +100,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  		counter;
  		flags offload;
  	}
-@@ -868,6 +872,7 @@
+@@ -868,6 +872,7 @@ table inet fw4 {
  [call] fs.opendir path </sys/class/net/w5.7>
  [call] fs.opendir path </sys/class/net/w5>
  [call] fs.opendir path </sys/class/net/mv6>
@@ -108,7 +108,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  [call] fs.opendir path </sys/class/net/gre1>
  [call] fs.readfile path </sys/class/net/gre1/uevent> limit <null>
  [call] fs.opendir path </sys/class/net/ipip1>
-@@ -890,7 +895,7 @@
+@@ -890,7 +895,7 @@ table inet fw4 {
  		add table inet fw4-hw-offload-test;
  		add flowtable inet fw4-hw-offload-test ft {
  			hook ingress priority 0;

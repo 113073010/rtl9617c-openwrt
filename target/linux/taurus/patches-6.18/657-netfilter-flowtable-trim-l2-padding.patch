@@ -76,9 +76,9 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
  	if (nf_flow_state_check(flow, iph->protocol, skb, thoff))
  		return 0;
  
-@@ -411,6 +429,9 @@ static int nf_flow_offload_forward(struc
- 	nf_flow_encap_pop(skb, tuplehash);
+@@ -412,6 +430,9 @@ static int nf_flow_offload_forward(struc
  	thoff -= ctx->offset;
+ 	skb_set_transport_header(skb, thoff);
  
 +	if (unlikely(skb->len > ip_len) && pskb_trim_rcsum(skb, ip_len))
 +		return -1;
@@ -86,7 +86,7 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
  	iph = ip_hdr(skb);
  	nf_flow_nat_ip(flow, skb, thoff, dir, iph);
  
-@@ -676,14 +697,25 @@ static int nf_flow_tuple_ipv6(struct nf_
+@@ -677,14 +698,25 @@ static int nf_flow_tuple_ipv6(struct nf_
  	return 0;
  }
  
@@ -113,7 +113,7 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
  	struct ipv6hdr *ip6h;
  
  	dir = tuplehash->tuple.dir;
-@@ -695,6 +727,11 @@ static int nf_flow_offload_ipv6_forward(
+@@ -696,6 +728,11 @@ static int nf_flow_offload_ipv6_forward(
  
  	ip6h = (struct ipv6hdr *)(skb_network_header(skb) + ctx->offset);
  	thoff = sizeof(*ip6h) + ctx->offset;
@@ -125,9 +125,9 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
  	if (nf_flow_state_check(flow, ip6h->nexthdr, skb, thoff))
  		return 0;
  
-@@ -710,6 +747,9 @@ static int nf_flow_offload_ipv6_forward(
- 
+@@ -712,6 +749,9 @@ static int nf_flow_offload_ipv6_forward(
  	nf_flow_encap_pop(skb, tuplehash);
+ 	skb_set_transport_header(skb, sizeof(*ip6h));
  
 +	if (unlikely(skb->len > ip_len) && pskb_trim_rcsum(skb, ip_len))
 +		return -1;
